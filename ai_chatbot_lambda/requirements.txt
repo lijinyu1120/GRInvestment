@@ -1,0 +1,3 @@
+# Package a current SDK; older Lambda runtime SDKs may not include InvokeWebSearch.
+boto3
+openai

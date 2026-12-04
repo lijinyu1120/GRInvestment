@@ -7,36 +7,22 @@ class PortfolioManager {
         this.userId = null;
         this.portfolio = null;
         this.transactions = [];
+        this.initializationVersion = 0;
     }
 
     // Initialize portfolio manager with user ID
     async initialize() {
+        const version = ++this.initializationVersion;
+        // Clear the previous account before authentication or any network request can fail.
+        this.userId = null;
+        this.portfolio = null;
+        this.transactions = [];
         try {
-            console.log('🔄 Getting user attributes...');
-            let userAttributes;
-            try {
-                userAttributes = await this.awsServices.getUserAttributes();
-            } catch (attrError) {
-                console.warn('⚠️ Portfolio: Failed to get user attributes, using session data:', attrError);
-                // Fallback: get user info from session token
-                const session = await this.awsServices.getUserSession();
-                const payload = session.getIdToken().payload;
-                userAttributes = {
-                    sub: payload.sub,
-                    email: payload.email
-                };
-            }
-            
-            this.userId = userAttributes.sub; // Cognito user ID
-            console.log('👤 User ID:', this.userId);
-            
-            console.log('🔄 Loading portfolio...');
+            const user = await this.awsServices.getAuthenticatedUser();
+            if (version !== this.initializationVersion) throw new Error('The signed-in account changed. Please reload your portfolio.');
+            this.userId = user.sub;
             await this.loadPortfolio();
-            console.log('✅ Portfolio loaded');
-            
-            console.log('🔄 Loading transactions...');
             await this.loadTransactions();
-            console.log('✅ Transactions loaded');
         } catch (error) {
             console.error('❌ Failed to initialize portfolio manager:', error);
             throw error;
@@ -52,7 +38,7 @@ class PortfolioManager {
             holdings: {},
             watchlist: [],
             settings: {
-                currency: 'CNY',
+                currency: 'USD',
                 theme: 'dark',
                 notifications: true
             }
@@ -69,25 +55,37 @@ class PortfolioManager {
     }
 
     // Calculate dynamic values based on current bond price
-    calculateHoldingValues(holding, currentPrice, symbol = 'BOND', name = '企业债券基金') {
-        if (!currentPrice) return null;
-        
-        const totalCost = holding.shares * holding.avgCost;
-        const currentValue = holding.shares * currentPrice;
-        const gainLoss = currentValue - totalCost;
-        const gainLossPercent = totalCost > 0 ? (gainLoss / totalCost) * 100 : 0;
+    calculateHoldingValues(holding, currentPrice, symbol = 'BOND', name = '企业债券基金', accruedInterest = 0) {
+        const nominalPrincipal = Number(holding.nominalPrincipal);
+        const totalCost = Number(holding.actualTradeAmount);
+        const hasPrice = currentPrice !== null && currentPrice !== undefined;
+        const price = hasPrice ? Number(currentPrice) : null;
+        const interest = Number(accruedInterest);
+        if (hasPrice && (currentPrice === '' || !Number.isFinite(price) || price < 0)) {
+            throw new Error('Invalid bond price');
+        }
+        if (!Number.isFinite(interest)) throw new Error('Invalid accrued interest');
+
+        // Bond prices and accrued interest are quoted per $100 face value.
+        // The legacy shares field in the source files is deliberately not used.
+        const currentValue = hasPrice ? nominalPrincipal * (price + interest) / 100 : null;
+        const gainLoss = currentValue === null ? null : currentValue - totalCost;
+        const gainLossPercent = gainLoss === null ? null : (totalCost > 0 ? (gainLoss / totalCost) * 100 : 0);
+        const round = value => value === null ? null : Number(value.toFixed(2));
 
         return {
             symbol: symbol,
             name: name,
-            shares: holding.shares,
+            nominalPrincipal,
+            actualTradeAmount: totalCost,
             avgCost: holding.avgCost,
             purchaseDate: holding.purchaseDate,
-            currentPrice: parseFloat(currentPrice),
-            totalCost: parseFloat(totalCost.toFixed(2)),
-            currentValue: parseFloat(currentValue.toFixed(2)),
-            gainLoss: parseFloat(gainLoss.toFixed(2)),
-            gainLossPercent: parseFloat(gainLossPercent.toFixed(2)),
+            currentPrice: price,
+            accruedInterest: interest,
+            totalCost: round(totalCost),
+            currentValue: round(currentValue),
+            gainLoss: round(gainLoss),
+            gainLossPercent: round(gainLossPercent),
             lastUpdated: new Date().toISOString()
         };
     }
@@ -113,40 +111,59 @@ class PortfolioManager {
 
     // Load portfolio from S3
     async loadPortfolio() {
-        try {
-            const portfolioKey = this.awsServices.getUserPortfolioKey(this.userId);
-            console.log('📁 Portfolio S3 key:', portfolioKey);
-            
-            const portfolioData = await this.awsServices.getObject(portfolioKey);
-            console.log('📊 Portfolio data from S3:', portfolioData);
-            
-            if (portfolioData) {
-                this.portfolio = portfolioData;
-                console.log('✅ Existing portfolio loaded');
-            } else {
-                // Create new portfolio if none exists
-                console.log('ℹ️ No existing portfolio found, creating new one');
-                this.portfolio = this.createEmptyPortfolio();
-                await this.savePortfolio();
-                console.log('✅ New portfolio created');
+        this.portfolio = null;
+        this.transactions = [];
+        const userId = this.userId;
+        const version = this.initializationVersion;
+        if (typeof userId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+            throw new Error('Invalid Cognito sub. Please sign in again.');
+        }
+        const portfolioKey = this.awsServices.getUserPortfolioKey(userId);
+        const portfolioData = await this.awsServices.getObject(portfolioKey);
+        if (!portfolioData) {
+            throw new Error('No portfolio is available for your account. Please contact your investment manager.');
+        }
+        this.validatePortfolio(portfolioData, userId);
+        if (this.userId !== userId || version !== this.initializationVersion) {
+            throw new Error('The signed-in account changed. Please reload your portfolio.');
+        }
+        this.portfolio = { ...portfolioData, watchlist: portfolioData.watchlist || [] };
+    }
+
+    validatePortfolio(portfolio, userId) {
+        const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+        if (!isRecord(portfolio) || !isRecord(portfolio.holdings)) {
+            throw new Error('Invalid portfolio data format');
+        }
+        // Existing records use a historical region prefix; both forms identify the same User Pool sub.
+        if (portfolio.userId !== userId && portfolio.userId !== `us-east-1:${userId}`) {
+            throw new Error('The portfolio does not belong to the signed-in account.');
+        }
+        if (portfolio.watchlist !== undefined && !Array.isArray(portfolio.watchlist)) {
+            throw new Error('Invalid portfolio watchlist');
+        }
+        for (const holding of Object.values(portfolio.holdings)) {
+            if (!isRecord(holding) || !['nominalPrincipal', 'actualTradeAmount'].every(field =>
+                typeof holding[field] === 'number' && Number.isFinite(holding[field]) && holding[field] >= 0
+            )) {
+                throw new Error('Invalid portfolio holding: nominalPrincipal and actualTradeAmount are required.');
             }
-        } catch (error) {
-            console.error('❌ Failed to load portfolio:', error);
-            console.error('Error details:', error);
-            this.portfolio = this.createEmptyPortfolio();
         }
     }
 
     // Load transactions from S3
     async loadTransactions() {
+        const userId = this.userId;
+        const version = this.initializationVersion;
         try {
-            const transactionsKey = this.awsServices.getUserTransactionsKey(this.userId);
+            const transactionsKey = this.awsServices.getUserTransactionsKey(userId);
             const transactionsData = await this.awsServices.getObject(transactionsKey);
-            
-            this.transactions = transactionsData || [];
+            if (userId === this.userId && version === this.initializationVersion) {
+                this.transactions = transactionsData || [];
+            }
         } catch (error) {
             console.error('Failed to load transactions:', error);
-            this.transactions = [];
+            if (userId === this.userId && version === this.initializationVersion) this.transactions = [];
         }
     }
 
@@ -280,59 +297,31 @@ class PortfolioManager {
     }
 
     // Get portfolio summary with dynamic calculation
-    getPortfolioSummary(currentBondPrice = null) {
-        let totalValue = 0;
-        let totalCost = 0;
-        
-        for (const holding of Object.values(this.portfolio.holdings)) {
-            const cost = holding.shares * holding.avgCost;
-            totalCost += cost;
-            
-            if (currentBondPrice) {
-                totalValue += holding.shares * currentBondPrice;
-            } else {
-                totalValue += cost; // Fallback to cost if no current price
-            }
-        }
-        
-        const totalGainLoss = totalValue - totalCost;
-        const totalGainLossPercent = totalCost > 0 ? (totalGainLoss / totalCost) * 100 : 0;
+    getPortfolioSummary(currentBondPrice = null, accruedInterest = 0) {
+        const holdings = this.getHoldingsArray(currentBondPrice, accruedInterest);
+        const totalCost = holdings.reduce((sum, holding) => sum + holding.totalCost, 0);
+        const totalValue = holdings.some(holding => holding.currentValue === null)
+            ? null : holdings.reduce((sum, holding) => sum + holding.currentValue, 0);
+        const totalGainLoss = totalValue === null ? null : totalValue - totalCost;
+        const totalGainLossPercent = totalGainLoss === null ? null : (totalCost > 0 ? (totalGainLoss / totalCost) * 100 : 0);
+        const round = value => value === null ? null : Number(value.toFixed(2));
         
         return {
-            totalValue: parseFloat(totalValue.toFixed(2)),
-            totalCost: parseFloat(totalCost.toFixed(2)),
-            totalGainLoss: parseFloat(totalGainLoss.toFixed(2)),
-            totalGainLossPercent: parseFloat(totalGainLossPercent.toFixed(2)),
-            holdingsCount: Object.keys(this.portfolio.holdings).length,
-            watchlistCount: this.portfolio.watchlist.length
+            totalValue: round(totalValue),
+            totalCost: round(totalCost),
+            totalGainLoss: round(totalGainLoss),
+            totalGainLossPercent: round(totalGainLossPercent),
+            holdingsCount: holdings.length,
+            watchlistCount: (this.portfolio.watchlist || []).length
         };
     }
 
     // Get holdings array with dynamic calculation
-    getHoldingsArray(currentBondPrice = null) {
-        return Object.entries(this.portfolio.holdings).map(([symbol, holding]) => {
-            // Provide default symbol and name for display
-            const displaySymbol = symbol || 'BOND';
-            const displayName = '企业债券基金';
-            
-            if (currentBondPrice) {
-                return this.calculateHoldingValues(holding, currentBondPrice, displaySymbol, displayName);
-            } else {
-                // Return basic holding info if no current price
-                return {
-                    symbol: displaySymbol,
-                    name: displayName,
-                    shares: holding.shares,
-                    avgCost: holding.avgCost,
-                    purchaseDate: holding.purchaseDate,
-                    currentPrice: null,
-                    totalCost: holding.shares * holding.avgCost,
-                    currentValue: holding.shares * holding.avgCost,
-                    gainLoss: 0,
-                    gainLossPercent: 0
-                };
-            }
-        }).sort((a, b) => b.currentValue - a.currentValue);
+    getHoldingsArray(currentBondPrice = null, accruedInterest = 0) {
+        if (!this.portfolio) throw new Error('No portfolio is loaded');
+        return Object.entries(this.portfolio.holdings).map(([symbol, holding]) =>
+            this.calculateHoldingValues(holding, currentBondPrice, symbol || 'BOND', '企业债券基金', accruedInterest)
+        ).sort((a, b) => (b.currentValue || 0) - (a.currentValue || 0));
     }
 
     // Get transactions array
@@ -365,9 +354,9 @@ class PortfolioManager {
     }
 
     // Get portfolio performance metrics
-    getPerformanceMetrics(currentBondPrice = null) {
-        const holdings = this.getHoldingsArray(currentBondPrice);
-        const summary = this.getPortfolioSummary(currentBondPrice);
+    getPerformanceMetrics(currentBondPrice = null, accruedInterest = 0) {
+        const holdings = this.getHoldingsArray(currentBondPrice, accruedInterest);
+        const summary = this.getPortfolioSummary(currentBondPrice, accruedInterest);
         
         return {
             totalValue: summary.totalValue,

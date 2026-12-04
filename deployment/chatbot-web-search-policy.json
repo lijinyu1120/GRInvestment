@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SearchPublicWebForChatbot",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:InvokeWebSearch",
+      "Resource": "arn:aws:bedrock-agentcore:us-east-1:aws:tool/web-search.v1"
+    }
+  ]
+}

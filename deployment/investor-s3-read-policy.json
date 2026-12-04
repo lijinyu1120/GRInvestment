@@ -1,0 +1,20 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadOwnPortfolio",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": [
+        "arn:aws:s3:::gold-rain-investment-portfolio-bucket/portfolios/${aws:PrincipalTag/portfolioSub}/portfolio.json",
+        "arn:aws:s3:::gold-rain-investment-portfolio-bucket/portfolios/${aws:PrincipalTag/portfolioSub}/transactions.json"
+      ]
+    },
+    {
+      "Sid": "ReadSharedBondPrices",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::gold-rain-investment-portfolio-bucket/bond_values_093027.json"
+    }
+  ]
+}

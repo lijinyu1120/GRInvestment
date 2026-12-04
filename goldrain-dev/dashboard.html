@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0a1929">
     <title>金雨投资 - 私募债券基金投资平台</title>
     <script src="https://sdk.amazonaws.com/js/aws-sdk-2.1.24.min.js"></script>
     <script src="https://unpkg.com/amazon-cognito-identity-js@6.3.12/dist/amazon-cognito-identity.min.js"></script>
@@ -17,14 +18,28 @@
             box-sizing: border-box;
         }
 
+        html {
+            min-height: 100%;
+            background-color: #0a1929;
+            color-scheme: dark;
+        }
+
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
-            background: linear-gradient(135deg, #0a1929 0%, #102a47 100%);
+            background-color: #0a1929;
+            background-image: linear-gradient(135deg, #0a1929 0%, #102a47 100%);
             color: #fff;
             min-height: 100vh;
             padding: 20px;
             position: relative;
+            isolation: isolate;
             overflow-x: hidden;
+        }
+
+        /* Keep touch devices on an opaque background without animated compositing. */
+        @media (hover: none) and (pointer: coarse) {
+            body { background-image: none; }
+            body::before { display: none; }
         }
 
         /* Subtle golden rain animation for dashboard */
@@ -51,6 +66,10 @@
         @keyframes goldenRain {
             0% { transform: translateY(-100px); }
             100% { transform: translateY(100vh); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            body::before { animation: none; }
         }
 
         .container {
@@ -135,6 +154,24 @@
             display: grid;
             grid-template-columns: repeat(4, 1fr);
             gap: 25px;
+        }
+
+        .investor-position {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 18px 40px;
+            margin-top: 25px;
+            padding-top: 20px;
+            border-top: 1px solid rgba(255, 255, 255, 0.15);
+        }
+
+        .investor-position dt { color: #a8d8ff; margin-bottom: 8px; }
+        .investor-position dd { font-size: 1.15em; }
+        .bond-isin {
+            display: block;
+            margin-top: 6px;
+            color: #a8bdd0;
+            font-size: 0.85rem;
         }
 
         .stat-card {
@@ -383,6 +420,45 @@
         }
 
         /* Mobile-First Responsive Design */
+
+        @media (max-width: 768px) {
+            .investor-position {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px;
+                margin-top: 16px;
+                padding-top: 14px;
+                font-size: 12px;
+                line-height: 1.6;
+            }
+
+            .investor-position > div {
+                display: grid;
+                grid-template-columns: max-content minmax(0, 1fr);
+                align-items: baseline;
+                column-gap: 12px;
+                width: 100%;
+                min-width: 0;
+            }
+
+            .investor-position dt {
+                margin-bottom: 0;
+                color: #a8bdd0;
+            }
+
+            .investor-position dd {
+                min-width: 0;
+                font-size: 1em;
+                color: #d7e2ec;
+                text-align: right;
+                overflow-wrap: anywhere;
+            }
+
+            .investor-position .bond-isin {
+                margin-top: 2px;
+                font-size: 11px;
+            }
+        }
         
         /* Extra Small Mobile Devices (320px - 480px) */
         @media (max-width: 480px) {
@@ -876,6 +952,17 @@
             color: #fff;
             border-bottom-right-radius: 4px;
         }
+        .chat-sources, .chat-search-status {
+            border-top: 1px solid rgba(255,255,255,0.12);
+            margin-top: 10px;
+            padding-top: 8px;
+            font-size: 0.85em;
+            color: #a8bdd0;
+        }
+        .chat-sources ol { margin: 6px 0 0; padding-left: 0; list-style: none; }
+        .chat-sources li { margin-bottom: 7px; }
+        .chat-bubble a { color: #dcc984; overflow-wrap: anywhere; }
+        .chat-source-date { display: block; font-size: 0.9em; }
         .chat-avatar {
             width: 28px;
             height: 28px;
@@ -988,6 +1075,12 @@
 正在加载您的投资组合...
         </div>
 
+        <div id="portfolioError" class="empty-state" style="display: none;" role="alert">
+            <h3>暂时无法加载您的持仓</h3>
+            <p id="portfolioErrorMessage"></p>
+            <button class="add-stock-btn" onclick="window.location.reload()">重新加载</button>
+        </div>
+
         <div id="mainContent" style="display: none;">
             <!-- Portfolio Summary -->
             <div class="portfolio-summary">
@@ -1014,6 +1107,13 @@
                         <div class="stat-en-label">Yield to Maturity</div>
                     </div>
                 </div>
+                <dl class="investor-position" id="investorPosition">
+                    <div><dt>持仓债券</dt><dd><span id="bondIdentity">FTLNHD 11.8 03/09/29</span><small class="bond-isin" id="bondIsin">ISIN：XS3298830434</small></dd></div>
+                    <div><dt>实际投资金额（美元）</dt><dd id="investmentCost">—</dd></div>
+                    <div><dt>持仓面值（美元）</dt><dd id="nominalPrincipal">—</dd></div>
+                    <div><dt>建仓日期</dt><dd id="purchaseDate">—</dd></div>
+                </dl>
+                <p id="emptyPortfolioMessage" style="display: none; margin-top: 20px;">您的账户目前暂无持仓记录。</p>
             </div>
 
             <div class="main-grid">
@@ -1074,32 +1174,18 @@
                     return;
                 }
 
-                // Get user info
-                let userAttributes;
-                try {
-                    userAttributes = await awsServices.getUserAttributes();
-                    console.log('👤 User attributes:', userAttributes);
-                } catch (attrError) {
-                    console.warn('⚠️ Failed to get user attributes, trying session data:', attrError);
-                    // Fallback: get user info from session token
-                    const session = await awsServices.getUserSession();
-                    const payload = session.getIdToken().payload;
-                    userAttributes = {
-                        sub: payload.sub,
-                        email: payload.email,
-                        email_verified: payload.email_verified
-                    };
-                    console.log('👤 User attributes from session:', userAttributes);
+                // Use the same authenticated identity for the header and portfolio.
+                const user = await awsServices.getAuthenticatedUser();
+                document.getElementById('userEmail').textContent = user.email || '投资者';
+                if (AWS_CONFIG.bond) {
+                    document.getElementById('bondIdentity').textContent = AWS_CONFIG.bond.symbol;
+                    document.getElementById('bondIsin').textContent = `ISIN：${AWS_CONFIG.bond.isin}`;
                 }
-                document.getElementById('userEmail').textContent = userAttributes.email;
 
                 // Update credentials with current session FIRST
                 const session = await awsServices.getUserSession();
                 await awsServices.updateCredentials(session.getIdToken().getJwtToken());
                 console.log('✅ Credentials updated');
-
-                // Wait a bit for credentials to be ready
-                await new Promise(resolve => setTimeout(resolve, 1000));
 
                 // Initialize portfolio manager AFTER credentials are ready
                 console.log('📊 Initializing portfolio manager...');
@@ -1112,8 +1198,9 @@
                 
                 // Initialize price updater
                 priceUpdater = new PriceUpdater(priceService, portfolioManager);
-                priceUpdater.setOnPriceUpdate(() => {
-                    loadPortfolioData(); // Refresh UI when prices update
+                priceUpdater.setOnPriceUpdate(async () => {
+                    await loadPortfolioData();
+                    await loadBondDataTable();
                 });
 
                 // Load and display portfolio data
@@ -1143,19 +1230,11 @@
                     name: error.name
                 });
                 
-                // Show specific error message
-                let errorMsg = 'Failed to load your portfolio. ';
-                if (error.message.includes('S3')) {
-                    errorMsg += 'S3 access issue. Check your bucket permissions.';
-                } else if (error.message.includes('Cognito')) {
-                    errorMsg += 'Authentication issue. Please sign out and sign in again.';
-                } else if (error.message.includes('portfolio')) {
-                    errorMsg += 'Portfolio data format issue.';
-                } else {
-                    errorMsg += 'Error: ' + error.message;
-                }
-                
-                showError(errorMsg);
+                document.getElementById('loadingMessage').style.display = 'none';
+                document.getElementById('mainContent').style.display = 'none';
+                document.getElementById('portfolioErrorMessage').textContent =
+                    '请重新加载页面；如果仍无法查看，请联系投资服务人员确认您的持仓记录及访问权限。';
+                document.getElementById('portfolioError').style.display = 'block';
             }
         }
 
@@ -1174,14 +1253,6 @@
 
                 // Update portfolio summary with full bond data
                 updatePortfolioSummary(latestBondData);
-
-                // Update holdings table with current price
-                const currentBondPrice = latestBondData ? latestBondData.midPrice : null;
-                const holdings = portfolioManager.getHoldingsArray(currentBondPrice);
-                updateHoldingsDisplay(holdings);
-
-                // Update fund details
-                updateFundDetailsDisplay();
 
             } catch (error) {
                 console.error('Failed to load portfolio data:', error);
@@ -1212,15 +1283,15 @@
         // Update portfolio summary display
         // latestBondData: result from priceService.getLatestBondPrice()
         function updatePortfolioSummary(latestBondData) {
-            // Get bond holding data from portfolio
             const bondHolding = portfolioManager.portfolio.holdings['BOND'];
-            if (!bondHolding) {
-                console.warn('No BOND holding found in portfolio');
-                return;
-            }
-
-            const nominalPrincipal = bondHolding.nominalPrincipal || 0; // 名义本金 (face value)
-            const actualTradeAmount = bondHolding.actualTradeAmount || 0; // 实际成本 (actual cost paid)
+            document.getElementById('investorPosition').style.display = bondHolding ? 'flex' : 'none';
+            document.getElementById('emptyPortfolioMessage').style.display = bondHolding ? 'none' : 'block';
+            document.getElementById('investmentCost').textContent = bondHolding
+                ? formatCurrency(bondHolding.actualTradeAmount) : '—';
+            document.getElementById('nominalPrincipal').textContent = bondHolding
+                ? formatCurrency(bondHolding.nominalPrincipal) : '—';
+            document.getElementById('purchaseDate').textContent = bondHolding?.purchaseDate
+                ? new Date(bondHolding.purchaseDate).toLocaleDateString('zh-CN', { timeZone: 'UTC' }) : '—';
 
             // ── 债券价格 & 到期收益率 (直接从 bond_values_093027 最新数据取) ──
             let midPrice = null;
@@ -1228,35 +1299,24 @@
             let accruedInterest = 0;
 
             if (latestBondData) {
-                midPrice = latestBondData.midPrice || null;
-                ytm = latestBondData.midYTM || null;
+                midPrice = Number.isFinite(latestBondData.midPrice) ? latestBondData.midPrice : null;
+                ytm = Number.isFinite(latestBondData.midYTM) ? latestBondData.midYTM : null;
                 // 应付利息 per 100 face value (cumulative since last coupon)
                 accruedInterest = parseFloat(latestBondData.accruedInterest) || 0;
             }
 
-            // ── 基金净值 (NAV) ──
-            // NAV = 名义本金 × (当前净价 + 应付利息) / 100
-            // 即全价（dirty price）× 名义本金 / 100
-            let nav = null;
-            if (nominalPrincipal > 0 && midPrice !== null) {
-                nav = nominalPrincipal * (midPrice + accruedInterest) / 100;
-            }
-
-            // ── 累计收益 (Total Return) ──
-            // Total Return = NAV - 实际投资成本
-            let totalReturn = null;
-            let totalReturnPercent = null;
-            if (nav !== null && actualTradeAmount > 0) {
-                totalReturn = nav - actualTradeAmount;
-                totalReturnPercent = (totalReturn / actualTradeAmount) * 100;
-            }
+            // Shared calculations use this investor's face value and actual cost.
+            const summary = portfolioManager.getPortfolioSummary(midPrice, accruedInterest);
+            const nav = bondHolding ? summary.totalValue : null;
+            const totalReturn = bondHolding ? summary.totalGainLoss : null;
+            const totalReturnPercent = bondHolding ? summary.totalGainLossPercent : null;
 
             // ── 渲染四个卡片 ──
 
             // 1. 基金净值
             const navEl = document.getElementById('navValue');
             if (nav !== null) {
-                navEl.textContent = `$${nav.toFixed(2)}`;
+                navEl.textContent = formatCurrency(nav);
             } else {
                 navEl.textContent = '—';
             }
@@ -1268,8 +1328,8 @@
 
             if (totalReturn !== null) {
                 const sign = totalReturn >= 0 ? '+' : '';
-                returnEl.textContent = `${sign}$${totalReturn.toFixed(2)}`;
-                returnPctEl.textContent = `${sign}${totalReturnPercent.toFixed(2)}%`;
+                returnEl.textContent = `${sign}${formatCurrency(totalReturn)}`;
+                returnPctEl.textContent = totalReturnPercent === null ? '—' : `${sign}${totalReturnPercent.toFixed(2)}%`;
 
                 if (totalReturn > 0) {
                     returnEl.className = 'stat-value positive';
@@ -1287,6 +1347,9 @@
             } else {
                 returnEl.textContent = '—';
                 returnPctEl.textContent = '—';
+                returnEl.className = 'stat-value neutral';
+                returnPctEl.style.color = '#fff';
+                returnCard.className = 'stat-card gain-loss';
             }
 
             // 3. 债券价格
@@ -1305,17 +1368,6 @@
                 ytmEl.textContent = '—';
             }
 
-            console.log('Portfolio Summary Updated:', {
-                nominalPrincipal,
-                actualTradeAmount,
-                midPrice,
-                accruedInterest,
-                dirtyPrice: midPrice !== null ? (midPrice + accruedInterest).toFixed(3) : null,
-                nav: nav !== null ? nav.toFixed(2) : null,
-                totalReturn: totalReturn !== null ? totalReturn.toFixed(2) : null,
-                totalReturnPercent: totalReturnPercent !== null ? totalReturnPercent.toFixed(3) + '%' : null,
-                ytm
-            });
         }
 
         // Update holdings display for single fund - now handled by bond data table
@@ -1375,9 +1427,9 @@
 
         // Utility functions
         function formatCurrency(amount) {
-            return new Intl.NumberFormat('zh-CN', {
+            return new Intl.NumberFormat('en-US', {
                 style: 'currency',
-                currency: 'CNY'
+                currency: 'USD'
             }).format(amount);
         }
 
@@ -1575,6 +1627,12 @@
             try {
                 if (!priceService) throw new Error('Price service not available');
 
+                const bondHolding = portfolioManager?.portfolio?.holdings?.['BOND'];
+                if (!bondHolding) {
+                    container.innerHTML = '<div class="empty-state"><h3>暂无持仓</h3><p>有持仓后将显示您的收益归因。</p></div>';
+                    return;
+                }
+
                 // Need last two trading days to compute daily changes
                 const history = await priceService.getBondPriceHistory(14);
                 if (!history || history.length < 2) throw new Error('Insufficient history data');
@@ -1583,8 +1641,7 @@
                 const yesterday = history[history.length - 2];
 
                 // Nominal principal from portfolio (per-client)
-                const bondHolding = portfolioManager?.portfolio?.holdings?.['BOND'];
-                const nominalPrincipal = bondHolding?.nominalPrincipal || 0;
+                const nominalPrincipal = bondHolding.nominalPrincipal;
 
                 // ── Three components ──
                 // 1. Coupon Accrual (票息收益): daily increment of accrued interest × face value
@@ -1705,7 +1762,7 @@
             <div class="bot-avatar">GR</div>
             <div class="bot-info">
                 <div class="bot-name">Gold Rain AI 顾问</div>
-                <div class="bot-status">在线 · 由 Bedrock 驱动</div>
+                <div class="bot-status">在线 · 投资问答</div>
             </div>
             <button id="chatbot-close" onclick="toggleChatbot()" title="关闭">✕</button>
         </div>
@@ -1768,18 +1825,97 @@
             }
         }
 
-        function appendMessage(role, text) {
+        function appendMessage(role, text, sources = [], webSearch = null) {
             const msgs = document.getElementById('chatbot-messages');
             const div = document.createElement('div');
             div.className = `chat-msg ${role}`;
             const avatar = role === 'bot' ? 'GR' : '👤';
             div.innerHTML = `
                 <div class="chat-avatar">${avatar}</div>
-                <div class="chat-bubble">${escapeHtml(text).replace(/\n/g, '<br>')}</div>
+                <div class="chat-bubble">${formatChatAnswerHtml(text, sources)}</div>
             `;
+            if (role === 'bot') {
+                appendResearchMetadata(div.querySelector('.chat-bubble'), sources, webSearch);
+            }
             msgs.appendChild(div);
             scrollChatToBottom();
             return div;
+        }
+
+        function publicSourceUrl(value) {
+            try {
+                if (typeof value !== 'string') return null;
+                const url = new URL(value);
+                return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
+                    ? url.href : null;
+            } catch {
+                return null;
+            }
+        }
+
+        function formatChatAnswerHtml(text, sources) {
+            const links = new Map((Array.isArray(sources) ? sources : [])
+                .filter(source => source && /^W?\d{1,2}$/.test(String(source.id)) && publicSourceUrl(source.url))
+                .map(source => [String(source.id), publicSourceUrl(source.url)]));
+            return escapeHtml(text).replace(/\n/g, '<br>').replace(/\[(W?\d{1,2})\]/g, (citation, id) => {
+                const url = links.get(id);
+                return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${citation}</a>` : citation;
+            });
+        }
+
+        function sourceDate(value) {
+            if (typeof value !== 'string') return null;
+            const date = new Date(value);
+            return Number.isFinite(date.getTime())
+                ? date.toLocaleString('zh-CN', { timeZoneName: 'short' }) : null;
+        }
+
+        function appendResearchMetadata(bubble, sources, webSearch) {
+            if (!bubble) return;
+            const validSources = (Array.isArray(sources) ? sources : [])
+                .filter(source => source && publicSourceUrl(source.url)).slice(0, 10);
+            if (validSources.length) {
+                const container = document.createElement('div');
+                container.className = 'chat-sources';
+                const heading = document.createElement('div');
+                heading.textContent = '参考来源';
+                container.appendChild(heading);
+                const list = document.createElement('ol');
+                for (const source of validSources) {
+                    const item = document.createElement('li');
+                    const link = document.createElement('a');
+                    link.href = publicSourceUrl(source.url);
+                    link.target = '_blank';
+                    link.rel = 'noopener noreferrer';
+                    const id = /^W?\d{1,2}$/.test(String(source.id)) ? `[${source.id}] ` : '';
+                    link.textContent = id + (typeof source.title === 'string' ? source.title : new URL(link.href).hostname);
+                    item.appendChild(link);
+                    const date = document.createElement('span');
+                    date.className = 'chat-source-date';
+                    const publishedAt = sourceDate(source.publishedAt);
+                    date.textContent = publishedAt ? `发布时间：${publishedAt}` : '发布时间未提供';
+                    item.appendChild(date);
+                    list.appendChild(item);
+                }
+                container.appendChild(list);
+                bubble.appendChild(container);
+            }
+            const statusMessages = {
+                disabled: '联网检索未启用，本回答未核实最新网络信息。',
+                unavailable: '联网检索暂时不可用，本回答未核实最新网络信息。',
+                timeout: '联网检索超时，本回答未核实最新网络信息。',
+                empty: '此次检索未获得可用资料，无法据此确认最新消息。',
+                partial: '部分检索未完成，来源可能不完整。'
+            };
+            const statusText = statusMessages[webSearch?.status];
+            const searchedAt = webSearch?.status !== 'not_needed' && webSearch?.status !== 'disabled'
+                ? sourceDate(webSearch?.asOf) : null;
+            if (statusText || searchedAt) {
+                const status = document.createElement('div');
+                status.className = 'chat-search-status';
+                status.textContent = [statusText, searchedAt ? `检索时间：${searchedAt}` : null].filter(Boolean).join(' ');
+                bubble.appendChild(status);
+            }
         }
 
         function appendTypingIndicator() {
@@ -1793,6 +1929,7 @@
                     <div class="typing-indicator">
                         <span></span><span></span><span></span>
                     </div>
+                    <div id="chatbot-research-status" style="margin-top:6px; font-size:0.85em; color:#a8bdd0;">正在准备回答…</div>
                 </div>
             `;
             msgs.appendChild(div);
@@ -1812,11 +1949,76 @@
                 .replace(/"/g, '&quot;');
         }
 
+        async function fetchChatPayload(payload, session, deadline) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) throw new Error('联网检索仍未完成，请稍后重新提问。');
+            // The signal also bounds reading the response body, not only response headers.
+            const signal = AbortSignal.timeout(Math.max(1, Math.floor(Math.min(28000, remaining))));
+            try {
+                const resp = await fetch(CHATBOT_API, {
+                    method: 'POST', signal,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': session.getIdToken().getJwtToken()
+                    },
+                    body: JSON.stringify(payload)
+                });
+                return { resp, data: resp.ok ? await resp.json() : null };
+            } catch (error) {
+                if (signal.aborted) {
+                    throw new Error(Date.now() >= deadline
+                        ? '联网检索仍未完成，请稍后重新提问。' : '本次连接等待过久，请稍后重新提问。');
+                }
+                throw error;
+            }
+        }
+
+        async function requestChatAnswer(message) {
+            const expectedUserId = portfolioManager?.userId;
+            const deadline = Date.now() + 180000;
+            let payload = { message, asyncResearch: true };
+
+            async function currentSession() {
+                const session = await awsServices.getUserSession();
+                if (!portfolioManager?.portfolio || !expectedUserId || portfolioManager.userId !== expectedUserId
+                    || session.getIdToken().payload.sub !== expectedUserId) {
+                    throw new Error('请重新加载页面，确认当前登录账户的持仓后再提问。');
+                }
+                return session;
+            }
+
+            for (let attempt = 0; attempt < 91; attempt++) {
+                if (Date.now() >= deadline) break;
+                const session = await currentSession();
+                const { resp, data } = await fetchChatPayload(payload, session, deadline);
+                if (!resp.ok) {
+                    if (resp.status === 400 && payload.action === 'poll') {
+                        throw new Error('检索任务已失效，请重新提问。');
+                    }
+                    throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
+                }
+                await currentSession();
+                if (resp.status !== 202) return data;
+                if (typeof data.jobToken !== 'string' || !data.jobToken || data.jobToken.length > 8192) {
+                    throw new Error('检索响应异常，请稍后重试。');
+                }
+                const status = document.getElementById('chatbot-research-status');
+                if (status) status.textContent = '正在检索并核实公开来源，请稍候…';
+                const seconds = Number(data.retryAfter);
+                const delay = Math.min(5000, Math.max(2000, Number.isFinite(seconds) ? seconds * 1000 : 2000));
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) break;
+                await new Promise(resolve => setTimeout(resolve, Math.min(delay, remaining)));
+                payload = { action: 'poll', jobToken: data.jobToken, message };
+            }
+            throw new Error('联网检索仍未完成，请稍后重新提问。');
+        }
+
         async function sendChatMessage() {
             const input = document.getElementById('chatbot-input');
             const sendBtn = document.getElementById('chatbot-send');
             const message = input.value.trim();
-            if (!message) return;
+            if (!message || sendBtn.disabled) return;
 
             // Append user bubble
             appendMessage('user', message);
@@ -1828,19 +2030,9 @@
             appendTypingIndicator();
 
             try {
-                const resp = await fetch(CHATBOT_API, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message })
-                });
-
-                if (!resp.ok) {
-                    throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
-                }
-
-                const data = await resp.json();
+                const data = await requestChatAnswer(message);
                 removeTypingIndicator();
-                appendMessage('bot', data.answer || '（未收到回答）');
+                appendMessage('bot', data.answer || '（未收到回答）', data.sources, data.webSearch);
 
                 // Show badge if window is closed
                 if (!document.getElementById('chatbot-window').classList.contains('open')) {

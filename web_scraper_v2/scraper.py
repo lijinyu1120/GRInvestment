@@ -20,6 +20,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 # =========================
 load_dotenv()  # Load .env into process env
 
+# User-confirmed instrument: FTLNHD 11.8 03/09/29, ISIN XS3298830434.
 BOND_DETAIL_URL = "https://www.97caijing.com/primaryMarket/bondDetail/119108"
 
 # Site login
@@ -30,7 +31,8 @@ LOGIN_PASSWORD = os.getenv("SITE_PASSWORD")   # e.g., your_password
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 S3_BUCKET = os.getenv("S3_BUCKET", "gold-rain-investment-portfolio-bucket")  # default to new bucket
 S3_PREFIX = os.getenv("S3_PREFIX", "")  # no prefix for new location
-# Single S3 key that stores the entire history file
+# Legacy S3 object name retained for the existing 2029 bond price history.
+# The key's '093027' suffix is not the instrument identity or maturity date.
 S3_HISTORY_KEY = os.getenv("S3_HISTORY_KEY", "bond_values_093027.json")
 
 # Optional local backup (set to '' to disable)

@@ -15,6 +15,15 @@ const AWS_CONFIG = {
     // S3 Configuration
     s3BucketName: 'gold-rain-investment-portfolio-bucket', // Replace with your S3 bucket name
     s3Region: 'us-east-1', // Replace with your S3 bucket region
+
+    // Public identity of the shared bond held by all five investors.
+    bond: {
+        symbol: 'FTLNHD 11.8 03/09/29',
+        issuer: 'New Metro Global Limited',
+        isin: 'XS3298830434',
+        couponRate: 11.8,
+        maturityDate: '2029-03-09'
+    },
     
     // CloudFront Configuration (optional)
     cloudFrontDomainName: 'd2qvi8k4vgbf9r.cloudfront.net', // Replace if using CloudFront
@@ -121,13 +130,25 @@ class AWSServices {
                     reject(err);
                     return;
                 }
-                if (!session.isValid()) {
+                if (!session || !session.isValid()) {
                     reject(new Error('Invalid session'));
                     return;
                 }
                 resolve(session);
             });
         });
+    }
+
+    // The account key always comes from the current Cognito session, never an email or form value.
+    async getAuthenticatedUser() {
+        const session = await this.getUserSession();
+        const idToken = session.getIdToken();
+        const payload = idToken && idToken.payload;
+        const sub = payload && payload.sub;
+        if (typeof sub !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sub)) {
+            throw new Error('Invalid Cognito sub. Please sign in again.');
+        }
+        return { sub, email: typeof payload.email === 'string' ? payload.email : '' };
     }
 
     // Get user attributes

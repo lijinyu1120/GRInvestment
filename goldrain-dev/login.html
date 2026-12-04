@@ -3,9 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0a1929">
     <title>金雨投资 - 私募债券基金投资平台</title>
     <script src="https://sdk.amazonaws.com/js/aws-sdk-2.1.24.min.js"></script>
     <script src="https://unpkg.com/amazon-cognito-identity-js@6.3.12/dist/amazon-cognito-identity.min.js"></script>
+    <script src="aws-config.js"></script>
     <style>
         * {
             margin: 0;
@@ -13,9 +15,16 @@
             box-sizing: border-box;
         }
 
+        html {
+            min-height: 100%;
+            background-color: #0a1929;
+            color-scheme: dark;
+        }
+
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
-            background: linear-gradient(135deg, #0a1929 0%, #102a47 100%);
+            background-color: #0a1929;
+            background-image: linear-gradient(135deg, #0a1929 0%, #102a47 100%);
             color: #fff;
             min-height: 100vh;
             display: flex;
@@ -23,7 +32,14 @@
             justify-content: center;
             padding: 20px;
             position: relative;
+            isolation: isolate;
             overflow: hidden;
+        }
+
+        /* Keep touch devices on an opaque background without animated compositing. */
+        @media (hover: none) and (pointer: coarse) {
+            body { background-image: none; }
+            body::before { display: none; }
         }
 
         /* Golden rain animation */
@@ -50,6 +66,10 @@
         @keyframes goldenRain {
             0% { transform: translateY(-100px); }
             100% { transform: translateY(100vh); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            body::before { animation: none; }
         }
 
         .login-container {
@@ -279,14 +299,7 @@
     </div>
 
     <script>
-        // AWS Configuration - Replace with your actual values
-        const AWS_CONFIG = {
-            region: 'us-east-1', // Replace with your region
-            userPoolId: 'us-east-1_7SLl7qkYW', // Replace with your User Pool ID
-            userPoolWebClientId: '1cicrektl5t4pacjdq2e2dq96s', // Replace with your App Client ID
-            identityPoolId: 'us-east-1:53f7a0f0-54ef-42f3-8f02-b9b7199924a6' // Replace with your Identity Pool ID
-        };
-
+        // Share the same Cognito configuration as the portfolio dashboard.
         // Configure AWS
         AWS.config.update({
             region: AWS_CONFIG.region,

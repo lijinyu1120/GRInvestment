@@ -6,7 +6,7 @@ class PriceDataService {
         this.awsServices = awsServices;
         this.priceCache = new Map();
         this.cacheTTL = 5 * 60 * 1000; // 5 minutes cache
-        this.bondDataKey = 'bond_values_093027.json'; // S3 key for bond data
+        this.bondDataKey = 'bond_values_093027.json'; // Legacy storage key; actual bond is FTLNHD 11.8 03/09/29.
         this.lastUpdateTime = null;
         this.lastBondData = null; // Store latest bond data for fund details
     }
@@ -310,7 +310,7 @@ class PriceDataService {
 
         for (const [symbol, holding] of Object.entries(holdings)) {
             if (this.isBondSymbol(symbol)) {
-                const bondValue = holding.shares * bondData.midPrice;
+                const bondValue = holding.nominalPrincipal * bondData.midPrice / 100;
                 totalValue += bondValue;
                 weightedYield += bondData.midYield * bondValue;
                 metrics.bondCount++;
@@ -375,7 +375,7 @@ class PriceUpdater {
                 
                 // Trigger UI update if callback is available
                 if (this.onPriceUpdate) {
-                    this.onPriceUpdate();
+                    await this.onPriceUpdate();
                 }
             } catch (error) {
                 console.error('Failed to update prices automatically:', error);
@@ -407,7 +407,7 @@ class PriceUpdater {
             console.log('Manual price update completed:', updates);
             
             if (this.onPriceUpdate) {
-                this.onPriceUpdate();
+                await this.onPriceUpdate();
             }
             
             return updates;
