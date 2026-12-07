@@ -133,7 +133,7 @@ def prepare():
     plans = RELEASE / "plans"
     plans.mkdir(exist_ok=True)
     base = f"arn:aws:s3:::{BUCKET}/"
-    public_keys = STATIC + ["bond_values_093027.json", "bond_values_complete.json"]
+    public_keys = STATIC + ["bond_values_093027.json", "bond_values_062628.json", "bond_values_complete.json"]
     public_resources = [base + key for key in public_keys]
     own_resources = [base + "portfolios/${aws:PrincipalTag/portfolioSub}/" + key
                      for key in ("portfolio.json", "transactions.json")]

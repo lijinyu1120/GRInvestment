@@ -1,4 +1,6 @@
 import json
+from contextlib import redirect_stdout
+import io
 import os
 import sys
 import types
@@ -61,6 +63,7 @@ class OpenAIProviderTests(unittest.TestCase):
         self.assertEqual(request["input"], "private portfolio $300000")
         self.assertEqual(request["model"], "gpt-6.1-terra")
         self.assertEqual(request["reasoning"], {"effort": "low"})
+        self.assertEqual(request["max_output_tokens"], 1800)
         self.assertFalse(request["store"])
         for field in ("tools", "previous_response_id", "conversation", "include"):
             self.assertNotIn(field, request)
@@ -125,7 +128,7 @@ class OpenAIProviderTests(unittest.TestCase):
 
     def test_public_request_redacts_identity_and_money_and_uses_only_public_metadata(self):
         client = MockClient([researched()])
-        sub = "0458d478-3091-70c5-a70d-92c8ed3c7965"
+        sub = "00000000-0000-4000-8000-000000000101"
         result = provider.collect_openai_research(
             f"Latest issuer news? investor@example.com {sub} $300000 https://private.example.com?token=secret", client=client)
         self.assertEqual(result["webSearch"]["status"], "ok")
@@ -133,7 +136,7 @@ class OpenAIProviderTests(unittest.TestCase):
         serialized = json.dumps(request)
         for private in (sub, "investor@example.com", "300000", "private.example.com", "token=secret"):
             self.assertNotIn(private, serialized)
-        self.assertEqual(set(json.loads(request["input"])), {"question", "publicBond", "todayUTC"})
+        self.assertEqual(set(json.loads(request["input"])), {"question", "publicBond", "todayUTC", "officialDocuments"})
         self.assertEqual(request["tools"], [{"type": "web_search", "search_context_size": "low", "filters": {"allowed_domains": ["97caijing.com"]}}])
         self.assertEqual(request["tool_choice"], "auto")
         self.assertEqual(request["max_tool_calls"], 1)
@@ -215,6 +218,124 @@ class OpenAIProviderTests(unittest.TestCase):
         self.assertEqual(result["sources"], [])
         self.assertEqual(result["webSearch"]["status"], "unavailable")
 
+    def test_mixed_completed_and_searching_calls_keep_only_completed_attributed_citations(self):
+        first = "https://97caijing.com/completed-search"
+        opened = "https://old.97caijing.com/completed-page"
+        unfinished = "https://97caijing.com/unfinished"
+        text = "First verified report. citea\nSecond verified report. citeb\nUnsupported report. citec"
+        for status in ("searching", "failed"):
+            with self.subTest(status=status):
+                payload = {"status": "completed", "output": [
+                    {"type": "web_search_call", "status": "completed", "action": {"sources": [
+                        {"url": first, "publishedAt": "2026-12-01"}]}},
+                    {"type": "web_search_call", "status": "completed", "action": {"type": "open_page", "url": opened}},
+                    {"type": "web_search_call", "status": status, "error": {"message": "PRIVATE_RAW_ERROR"},
+                     "action": {"url": unfinished, "sources": [{"url": unfinished},
+                        {"url": first, "publishedAt": "2027-01-01", "title": "PRIVATE_RAW_ERROR"}]}},
+                    message(text, [citation(text, f"cite{letter}", url)
+                                   for letter, url in zip("abc", (first, opened, unfinished))]),
+                ]}
+                client, output = MockClient([payload]), io.StringIO()
+                with redirect_stdout(output):
+                    result = provider.collect_openai_research("latest issuer news", client=client)
+                self.assertEqual(result["webSearch"]["status"], "partial")
+                self.assertEqual([s["url"] for s in result["sources"]], [first, opened])
+                self.assertEqual(result["sources"][0]["publishedAt"], "2026-12-01T00:00:00")
+                self.assertEqual([s["excerpt"] for s in result["sources"]], ["First verified report.", "Second verified report."])
+                self.assertNotIn("PRIVATE_RAW_ERROR", json.dumps(result) + output.getvalue())
+                self.assertNotIn("Unsupported", json.dumps(result))
+                self.assertEqual(len(client.calls), 1)
+
+    def test_mixed_calls_without_completed_attributed_evidence_are_unavailable_without_fallback(self):
+        first, unfinished = "https://97caijing.com/completed", "https://97caijing.com/unfinished"
+        for completed in (None, {"type": "web_search_call", "status": "completed", "action": {"url": first}},
+                          {"type": "web_search_call", "action": {"url": unfinished}}):
+            for cited in (False, True):
+                with self.subTest(completed=completed, cited=cited):
+                    text = "Unsupported report. citea"
+                    calls = [completed] if completed else []
+                    payload = {"status": "completed", "output": calls + [
+                        {"type": "web_search_call", "status": "searching", "action": {"url": unfinished}},
+                        message(text, [citation(text, "citea", unfinished)] if cited else []),
+                    ]}
+                    client = MockClient([payload])
+                    result = provider.collect_openai_research("latest issuer news", client=client)
+                    self.assertEqual(result["webSearch"]["status"], "unavailable")
+                    self.assertEqual(result["sources"], [])
+                    self.assertEqual(len(client.calls), 1)
+
+    def test_mixed_source_identity_ignores_tracking_but_not_document_ids_or_unfinished_sources(self):
+        document = "https://links.sgx.com/FileOpen/Offering.ashx?App=Prospectus&FileID=66622"
+        different_document = document.replace("66622", "67847")
+        opened = "https://www.aephel.com/research/bonds/XS3099012406"
+        unfinished = "https://cbonds.com/bonds/1871349/"
+        text = "Official document claim. citea\nOpened page claim. citeb\nDifferent document claim. citec\nUnfinished claim. cited"
+        payload = {"status": "completed", "output": [
+            {"type": "web_search_call", "status": "completed", "action": {"sources": [
+                {"url": document + "#page=18", "publishedAt": "2025-06-12"}]}},
+            {"type": "web_search_call", "status": "completed", "action": {"type": "open_page", "url": opened}},
+            {"type": "web_search_call", "status": "searching", "action": {"sources": [
+                {"url": unfinished}, {"url": different_document}]}},
+            message(text, [citation(text, f"cite{letter}", url + "&utm_source=openai" if "?" in url
+                                   else url + "?utm_source=openai")
+                           for letter, url in zip("abcd", (document, opened, different_document, unfinished))]),
+        ]}
+        sources, searched = provider._research_sources(payload)
+        self.assertTrue(searched)
+        self.assertTrue(provider.has_incomplete_webcalls(payload))
+        self.assertEqual([s["url"] for s in sources], [document, opened])
+        self.assertEqual(sources[0]["publishedAt"], "2025-06-12T00:00:00")
+        self.assertNotIn("Different document", json.dumps(sources))
+        self.assertNotIn("Unfinished claim", json.dumps(sources))
+
+    def test_token_limited_public_research_retains_only_completed_attributed_evidence(self):
+        url = "https://97caijing.com/official-document"
+        text = "An evidenced option term. citea\nAn unconsulted claim. citeb\nAn uncited truncated tail"
+        payload = researched(text=text, url=url, sources=[{"url": url}])
+        payload.update(status="incomplete", incomplete_details={"reason": "max_output_tokens"})
+        payload["output"][-1] = message(text, [citation(text, "citea", url + "?utm_source=openai"),
+                                               citation(text, "citeb", "https://97caijing.com/unconsulted")])
+        client, output = MockClient([payload]), io.StringIO()
+        with redirect_stdout(output):
+            result = provider.collect_openai_research("public bond redemption terms", client=client)
+        self.assertEqual(result["webSearch"]["status"], "partial")
+        self.assertEqual([s["url"] for s in result["sources"]], [url])
+        self.assertEqual(result["sources"][0]["excerpt"], "An evidenced option term.")
+        self.assertNotIn("unconsulted", json.dumps(result))
+        self.assertNotIn("truncated tail", json.dumps(result))
+        self.assertIn('"incompleteReason": "max_output_tokens"', output.getvalue())
+        self.assertEqual(client.calls[0]["max_output_tokens"], 2000)
+        self.assertEqual(len(client.calls), 1)
+        with self.assertRaises(provider.OpenAIUnavailableError):
+            provider.generate_answer("private", "rules", client=MockClient([payload]))
+
+    def test_token_limited_research_without_attributed_completed_evidence_and_other_terminal_errors_are_unavailable(self):
+        url = "https://97caijing.com/official-document"
+        base = researched(url=url, sources=[{"url": url}])
+        base.update(status="incomplete", incomplete_details={"reason": "max_output_tokens"})
+        for change in ("no_sources", "no_citation", "legacy_call", "searching_call", "content_filter", "unknown_reason", "error", "failed"):
+            with self.subTest(change=change):
+                payload = json.loads(json.dumps(base))
+                if change == "no_sources":
+                    payload["output"][0]["action"]["sources"] = []
+                elif change == "no_citation":
+                    payload["output"][-1]["content"][0]["annotations"] = []
+                elif change in ("legacy_call", "searching_call"):
+                    payload["output"][0]["status"] = None if change == "legacy_call" else "searching"
+                elif change in ("content_filter", "unknown_reason"):
+                    payload["incomplete_details"]["reason"] = "content_filter" if change == "content_filter" else "other"
+                elif change == "error":
+                    payload["error"] = {"message": "PRIVATE_RAW_ERROR"}
+                else:
+                    payload["status"] = "failed"
+                client, output = MockClient([payload]), io.StringIO()
+                with redirect_stdout(output):
+                    result = provider.collect_openai_research("public redemption terms", client=client)
+                self.assertEqual(result["webSearch"]["status"], "unavailable")
+                self.assertEqual(result["sources"], [])
+                self.assertEqual(len(client.calls), 1)
+                self.assertNotIn("PRIVATE_RAW_ERROR", json.dumps(result) + output.getvalue())
+
     def test_total_research_deadline_skips_the_second_call(self):
         empty = {"output": [{"type": "web_search_call", "action": {}}]}
         client = MockClient([empty])
@@ -235,6 +356,90 @@ class OpenAIProviderTests(unittest.TestCase):
             self.assertEqual(len(client.calls), 1)
         result = provider.collect_openai_research("latest news")
         self.assertEqual(result["webSearch"]["status"], "unavailable")
+
+    def test_sync_research_uses_each_requests_public_instrument_without_cross_user_defaults(self):
+        current = provider.public_bond_metadata({"isin": "XS3099012406"})
+        legacy = provider.public_bond_metadata({})
+        client = MockClient([researched(), researched()])
+        for metadata in (current, legacy):
+            result = provider.collect_openai_research(
+                "Latest issuer news? investor@example.com $100000", client=client, metadata=metadata
+            )
+            self.assertEqual(result["webSearch"]["status"], "ok")
+        requests = [json.loads(call["input"]) for call in client.calls]
+        self.assertEqual(requests[0]["publicBond"], current)
+        self.assertEqual(requests[1]["publicBond"], legacy)
+        self.assertEqual(requests[0]["officialDocuments"], provider.public_bond_reference_urls(current))
+        self.assertEqual(requests[1]["officialDocuments"], provider.public_bond_reference_urls(legacy))
+        self.assertIn("prospectus", client.calls[0]["instructions"])
+        self.assertIn("not guaranteed redemption", client.calls[0]["instructions"])
+        self.assertNotIn("XS3298830434", client.calls[0]["input"])
+        self.assertNotIn("XS3099012406", client.calls[1]["input"])
+        for call in client.calls:
+            self.assertNotIn("investor@example.com", call["input"])
+            self.assertNotIn("100000", call["input"])
+
+    def test_safe_diagnostic_has_only_allowed_categories_and_never_stringifies_errors(self):
+        secret = "PRIVATE-sentinel-email@example.com-$12345-jobToken"
+        class BadRequestError(Exception):
+            status_code = 400
+            code = "unsupported_value"
+            param = "reasoning.effort"
+            request_id = "req_test123"
+            body = {"secret": secret}
+            headers = {"secret": secret}
+            def __str__(self):
+                raise AssertionError("Diagnostic must not stringify an exception")
+        payload = {"id": "resp_" + secret, "input": secret, "status": "incomplete",
+                   "incomplete_details": {"reason": "max_output_tokens", "message": secret},
+                   "error": {"code": "server_error", "message": secret},
+                   "output": [{"type": "web_search_call", "status": "failed", "action": {"query": secret}},
+                              message(secret)]}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            provider.log_research_diagnostic("resolve", error=BadRequestError(), payload=payload)
+        self.assertNotIn(secret, output.getvalue())
+        logged = json.loads(output.getvalue().split(": ", 1)[1])
+        self.assertEqual(set(logged), {"phase", "exceptionType", "httpStatus", "errorCode", "errorParam", "requestId",
+                                       "responseStatus", "incompleteReason", "webSearchCallStatusCounts"})
+        self.assertEqual(logged["exceptionType"], "BadRequestError")
+        self.assertEqual(logged["httpStatus"], 400)
+        self.assertEqual(logged["errorCode"], "unsupported_value")
+        self.assertEqual(logged["errorParam"], "reasoning.effort")
+        self.assertEqual(logged["requestId"], "req_test123")
+        self.assertEqual(logged["incompleteReason"], "max_output_tokens")
+        self.assertEqual(logged["webSearchCallStatusCounts"], {"failed": 1})
+
+    def test_diagnostic_masks_unknown_strings_and_rejects_non_request_identifiers(self):
+        secret = "PRIVATE_SENTINEL"
+        error = type(secret, (Exception,), {"code": secret, "param": secret, "request_id": "resp_" + secret,
+                                           "status_code": True})()
+        output = io.StringIO()
+        with redirect_stdout(output):
+            provider.log_research_diagnostic(secret, error, {
+                "status": secret, "incomplete_details": {"reason": secret},
+                "output": [{"type": "web_search_call", "status": secret}],
+            })
+        self.assertNotIn(secret, output.getvalue())
+        logged = json.loads(output.getvalue().split(": ", 1)[1])
+        for field in ("phase", "exceptionType", "errorCode", "errorParam", "responseStatus", "incompleteReason"):
+            self.assertEqual(logged[field], "other")
+        self.assertIsNone(logged["httpStatus"])
+        self.assertIsNone(logged["requestId"])
+        self.assertEqual(logged["webSearchCallStatusCounts"], {"other": 1})
+
+    def test_sync_source_failure_logs_only_safe_status_without_question_or_response_text(self):
+        secret = "PRIVATE_SYNC_SENTINEL"
+        payload = {"status": "completed", "output": [
+            {"type": "web_search_call", "status": "failed", "action": {"query": secret}}, message(secret),
+        ]}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = provider.collect_openai_research(secret, client=MockClient([payload]))
+        self.assertEqual(result["webSearch"]["status"], "unavailable")
+        self.assertNotIn(secret, output.getvalue())
+        self.assertIn('"phase": "sync_sources"', output.getvalue())
+        self.assertIn('"failed": 1', output.getvalue())
 
 
 if __name__ == "__main__":

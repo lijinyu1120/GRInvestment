@@ -5,12 +5,9 @@ const path = require('node:path');
 const PortfolioManager = require('../goldrain-dev/portfolio.js');
 const { AWSServices } = require('../goldrain-dev/aws-config.js');
 
-const portfolioDirectory = path.join(__dirname, '../goldrain-dev/portfolios');
-const investorIds = fs.readdirSync(portfolioDirectory, { withFileTypes: true })
-    .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-const fixtures = new Map(investorIds.map(sub => [sub, JSON.parse(fs.readFileSync(
-    path.join(portfolioDirectory, sub, 'portfolio.json'), 'utf8'
-))]));
+const { portfolios } = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/investor-portfolios.json'), 'utf8'));
+const fixtures = new Map(portfolios.map(({ sub, data }) => [sub, data]));
+const investorIds = [...fixtures.keys()].sort();
 const clone = value => JSON.parse(JSON.stringify(value));
 
 function servicesFor(sub, data = fixtures.get(sub)) {
@@ -30,8 +27,8 @@ function servicesFor(sub, data = fixtures.get(sub)) {
     };
 }
 
-test('all five authenticated investors load only the portfolio for their Cognito sub', async () => {
-    assert.equal(investorIds.length, 5);
+test('all authenticated investors load only the portfolio for their Cognito sub', async () => {
+    assert.equal(investorIds.length, 6, 'Account-isolation tests cover all six synthetic investors');
     for (const sub of investorIds) {
         const services = servicesFor(sub);
         const manager = new PortfolioManager(services);
@@ -131,9 +128,11 @@ test('malformed holdings fail while an explicitly empty portfolio is valid', asy
     const manager = new PortfolioManager(servicesFor(sub, { userId: sub, holdings: {} }));
     await manager.initialize();
     assert.deepEqual(manager.getHoldingsArray(), []);
-    assert.deepEqual(manager.getPortfolioSummary(), {
+    assert.deepEqual(manager.getPortfolioSummary(null, 0, '2026-12-06'), {
         totalValue: 0, totalCost: 0, totalGainLoss: 0, totalGainLossPercent: 0,
-        holdingsCount: 0, watchlistCount: 0
+        holdingsCount: 0, watchlistCount: 0, cumulativeInterest: 0, priceGainLoss: 0,
+        costAdjustment: 0, retainedCouponCash: 0, incomeStatus: 'available', incomeReasons: [],
+        asOf: '2026-12-06', paymentsConfirmedThrough: null, pendingCouponDates: []
     });
     assert.equal(manager.createEmptyPortfolio().settings.currency, 'USD');
 });
@@ -164,19 +163,24 @@ test('an in-flight request from the old account cannot restore its portfolio aft
     assert.deepEqual(manager.portfolio.holdings, fixtures.get(second).holdings);
 });
 
-test('$300k and $100k investors have threefold values despite identical legacy shares', async () => {
+test('$300k and $100k investors with proportional face values have threefold portfolio values', async () => {
     const byCost = investorIds.map(sub => ({ sub, portfolio: fixtures.get(sub) }));
-    const small = byCost.find(item => item.portfolio.holdings.BOND.actualTradeAmount === 100000);
     const large = byCost.find(item => item.portfolio.holdings.BOND.actualTradeAmount === 300000);
+    const small = byCost.find(item => item.portfolio.holdings.BOND.actualTradeAmount === 100000
+        && item.portfolio.holdings.BOND.nominalPrincipal * 3 === large?.portfolio.holdings.BOND.nominalPrincipal);
     assert.ok(small && large);
-    assert.equal(small.portfolio.holdings.BOND.shares, large.portfolio.holdings.BOND.shares);
+    assert.equal(small.portfolio.holdings.BOND.nominalPrincipal * 3, large.portfolio.holdings.BOND.nominalPrincipal);
     const summaries = [];
     for (const { sub } of [small, large]) {
         const manager = new PortfolioManager(servicesFor(sub));
         await manager.initialize();
-        const holding = manager.getHoldingsArray(100, 2)[0];
-        const summary = manager.getPortfolioSummary(100, 2);
-        assert.equal(holding.currentValue, Number((holding.nominalPrincipal * 1.02).toFixed(2)));
+        const holding = manager.getHoldingsArray(100, 2, '2026-12-06')[0];
+        const summary = manager.getPortfolioSummary(100, 2, '2026-12-06');
+        // Sep 9 -> Dec 6 is 87 days on the contract's 30/360 basis.
+        const expectedCash = Number((holding.nominalPrincipal * 0.059).toFixed(2));
+        const expectedValue = Number((holding.nominalPrincipal * (1 + 11.8 * 87 / 36000) + expectedCash).toFixed(2));
+        assert.equal(holding.currentValue, expectedValue);
+        assert.equal(summary.retainedCouponCash, expectedCash);
         assert.equal(holding.currentValue, summary.totalValue);
         assert.equal(holding.totalCost, summary.totalCost);
         assert.equal(holding.gainLoss, summary.totalGainLoss);
@@ -190,10 +194,13 @@ test('$300k and $100k investors have threefold values despite identical legacy s
 test('missing market price keeps investment cost but leaves market values unavailable', async () => {
     const manager = new PortfolioManager(servicesFor(investorIds[0]));
     await manager.initialize();
-    const holding = manager.getHoldingsArray()[0];
-    const summary = manager.getPortfolioSummary();
+    const holding = manager.getHoldingsArray(null, 0, '2026-12-06')[0];
+    const summary = manager.getPortfolioSummary(null, 0, '2026-12-06');
     assert.equal(summary.totalCost, manager.portfolio.holdings.BOND.actualTradeAmount);
     for (const value of [holding.currentValue, holding.gainLoss, holding.gainLossPercent,
         summary.totalValue, summary.totalGainLoss, summary.totalGainLossPercent]) assert.equal(value, null);
-    assert.equal(manager.getPortfolioSummary(0).totalValue, 0);
+    assert.ok(summary.cumulativeInterest > 0);
+    const face = manager.portfolio.holdings.BOND.nominalPrincipal;
+    const expectedValueWithoutBondPrice = Number((face * 11.8 * 87 / 36000 + Number((face * 0.059).toFixed(2))).toFixed(2));
+    assert.equal(manager.getPortfolioSummary(0, 0, '2026-12-06').totalValue, expectedValueWithoutBondPrice);
 });

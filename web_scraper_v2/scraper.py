@@ -1,274 +1,317 @@
-# scraper.py
-import os
-import time
+"""Collect two distinct bond histories in one scheduled browser session."""
+
 import json
-from datetime import datetime
+import math
+import os
+import re
+import time
+from datetime import datetime, timezone
 
-from dotenv import load_dotenv
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.common.exceptions import TimeoutException, WebDriverException
 from bs4 import BeautifulSoup
-from selenium.webdriver.chrome.options import Options
-import boto3
-from botocore.exceptions import BotoCoreError, ClientError
 
-# =========================
-# Config (env-driven)
-# =========================
-load_dotenv()  # Load .env into process env
 
-# User-confirmed instrument: FTLNHD 11.8 03/09/29, ISIN XS3298830434.
-BOND_DETAIL_URL = "https://www.97caijing.com/primaryMarket/bondDetail/119108"
-
-# Site login
-LOGIN_PHONE = os.getenv("SITE_PHONE")         # e.g., 13810839303
-LOGIN_PASSWORD = os.getenv("SITE_PASSWORD")   # e.g., your_password
-
-# S3 config
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
-S3_BUCKET = os.getenv("S3_BUCKET", "gold-rain-investment-portfolio-bucket")  # default to new bucket
-S3_PREFIX = os.getenv("S3_PREFIX", "")  # no prefix for new location
-# Legacy S3 object name retained for the existing 2029 bond price history.
-# The key's '093027' suffix is not the instrument identity or maturity date.
-S3_HISTORY_KEY = os.getenv("S3_HISTORY_KEY", "bond_values_093027.json")
-
-# Optional local backup (set to '' to disable)
-LOCAL_BACKUP_JSON = os.getenv("LOCAL_BACKUP_JSON", "bond_values_093027.json")
-
-# Retry
+S3_BUCKET = os.getenv("S3_BUCKET", "gold-rain-investment-portfolio-bucket")
+S3_HISTORY_KEY = "bond_values_093027.json"
+LOCAL_BACKUP_JSON = "bond_values_093027.json"
 MAX_RETRIES = 3
 RETRY_WAIT = 10
+MAX_HISTORY = 1000
 
-# History cap
-MAX_HISTORY = int(os.getenv("MAX_HISTORY", "1000"))
+# 2029 keeps its historical object name; that suffix is not its maturity.
+# The 2028 source ID comes from the FUTLAN quote card's own link in
+# https://old.97caijing.com/article/368557 (data.97caijing.com/#/detail?id=112744).
+# Every capture must independently verify the detail header's ISIN before writing.
+BONDS = (
+    {
+        "isin": "XS3298830434",
+        "symbol": "FTLNHD 11.8 03/09/29",
+        "issuer": "NEW METRO GLOBAL LIMITED",
+        "couponRate": 11.8,
+        "maturityDate": "2029-03-09",
+        "sourceUrl": "https://www.97caijing.com/primaryMarket/bondDetail/119108",
+        "historyKey": "bond_values_093027.json",
+        "backupPath": "bond_values_093027.json",
+    },
+    {
+        "isin": "XS3099012406",
+        "symbol": "FUTLAN 11.88 06/26/28 Corp",
+        "issuer": "SEAZEN GROUP LTD",
+        "couponRate": 11.88,
+        "maturityDate": "2028-06-26",
+        "sourceUrl": "https://www.97caijing.com/primaryMarket/bondDetail/112744",
+        "historyKey": "bond_values_062628.json",
+        "backupPath": "bond_values_062628.json",
+    },
+)
+BOND_DETAIL_URL = BONDS[0]["sourceUrl"]
+NUMERIC_FIELDS = (
+    "价格", "涨跌额", "最差收益率(YTW)", "到期收益率(YTM)", "流动性分数",
+    "G利差", "I利差", "T利差", "Z利差", "麦考利久期", "修正久期", "凸性",
+    "应付利息", "30天成交量",
+)
 
-# =========================
-# Selenium helpers
-# =========================
+
+class BondIdentityError(ValueError):
+    """The visible detail header does not identify the configured instrument."""
+
+
+def bond_configs():
+    """Read runtime settings after optional CLI .env loading; never read a file on import."""
+    bonds = [dict(bond) for bond in BONDS]
+    bonds[0]["historyKey"] = os.getenv("S3_HISTORY_KEY", bonds[0]["historyKey"])
+    bonds[0]["backupPath"] = os.getenv("LOCAL_BACKUP_JSON", bonds[0]["backupPath"])
+    bonds[1]["historyKey"] = os.getenv("S3_HISTORY_KEY_2028", bonds[1]["historyKey"])
+    bonds[1]["backupPath"] = os.getenv("LOCAL_BACKUP_JSON_2028", bonds[1]["backupPath"])
+    keys = [bond["historyKey"] for bond in bonds]
+    if any(not key.strip() for key in keys) or len(set(keys)) != len(keys):
+        raise ValueError("Each instrument must have its own nonempty S3 history key.")
+    backups = [bond["backupPath"] for bond in bonds if bond["backupPath"]]
+    if len(set(backups)) != len(backups):
+        raise ValueError("Each enabled local backup must have its own path.")
+    return bonds
+
+
 def start_browser():
-    """Start Chrome browser configured for Docker environment."""
-    chrome_options = Options()
-    chrome_options.add_argument("--headless")
-    chrome_options.add_argument("--no-sandbox")
-    chrome_options.add_argument("--disable-dev-shm-usage")
-    chrome_options.add_argument("--disable-gpu")
-    chrome_options.add_argument("--window-size=1920,1080")  # This replaces maximize_window()
-    
-    driver = webdriver.Chrome(options=chrome_options)
-    driver.get(BOND_DETAIL_URL)
+    from selenium import webdriver
+    from selenium.webdriver.chrome.options import Options
+
+    options = Options()
+    for argument in ("--headless", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--window-size=1920,1080"):
+        options.add_argument(argument)
+    driver = webdriver.Chrome(options=options)
+    try:
+        driver.get(BOND_DETAIL_URL)
+    except Exception:
+        driver.quit()
+        raise
     return driver
 
+
 def wait_for_login_modal(driver, attempt, max_retries, wait_time):
+    from selenium.common.exceptions import TimeoutException
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.support.ui import WebDriverWait
+    from selenium.webdriver.support import expected_conditions as EC
+
     try:
-        print(f"⏳ Waiting for login modal... Attempt {attempt + 1}/{max_retries}")
-        # Updated XPath to match the actual HTML structure
+        print(f"Waiting for login modal ({attempt + 1}/{max_retries})")
         WebDriverWait(driver, 20).until(
             EC.presence_of_element_located((By.XPATH, '//input[@placeholder="请输入手机号"]'))
         )
-        print("✅ Login modal found!")
         return True
     except TimeoutException:
-        print(f"❌ Login modal not found. Restarting browser in {wait_time} seconds...")
         driver.quit()
         time.sleep(wait_time)
         return False
 
-# =========================
-# Parsing & cleaning
-# =========================
+
+def submit_login(driver, phone, password):
+    from selenium.webdriver.common.by import By
+
+    driver.find_element(By.XPATH, '//input[@placeholder="请输入手机号"]').send_keys(phone)
+    driver.find_element(By.XPATH, '//input[@placeholder="请输入密码"]').send_keys(password)
+    driver.find_element(By.XPATH, '//button[@type="submit"]//span[text()="登 录"]/..').click()
+    time.sleep(5)
+
+
 def extract_bond_data(soup):
-    """Extract all bond data from the parsed HTML"""
-    values = {"timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-
-    main_div = soup.find('div', attrs={'_nk': '156Q112'})
+    values = {"timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")}
+    main_div = soup.find("div", attrs={"_nk": "156Q112"})
     if not main_div:
-        print("❌ Main data container not found")
         return values
-
-    data_rows = main_div.find_all('div', attrs={'_nk': 'iAr156Q114'})
-    for row in data_rows:
-        label_span = row.find('span', attrs={'_nk': '156Q38'})
+    for row in main_div.find_all("div", attrs={"_nk": "iAr156Q114"}):
+        label_span = row.find("span", attrs={"_nk": "156Q38"})
         if not label_span:
             continue
-
         label = label_span.get_text(strip=True)
-        value_spans = row.find_all('span', attrs={'_nk': ['iAr156Q39', '156Q3a']})
-
-        if len(value_spans) == 3:  # 买价, 中间价, 卖价
-            values[f"{label}_买价"] = value_spans[0].get_text(strip=True)
-            values[f"{label}_中间价"] = value_spans[1].get_text(strip=True)
-            values[f"{label}_卖价"] = value_spans[2].get_text(strip=True)
-        elif len(value_spans) == 1:  # Single value (e.g., 应付利息, 30天成交量)
+        value_spans = row.find_all("span", attrs={"_nk": ["iAr156Q39", "156Q3a"]})
+        if len(value_spans) == 3:
+            for suffix, span in zip(("_买价", "_中间价", "_卖价"), value_spans):
+                values[label + suffix] = span.get_text(strip=True)
+        elif len(value_spans) == 1:
             values[label] = value_spans[0].get_text(strip=True)
     return values
 
+
 def clean_numeric_value(value_str):
-    """Clean numeric values by removing '+', keeping negative signs, and converting '--' to None"""
-    if value_str == '--':
+    value_str = value_str.strip()
+    if value_str == "--":
         return None
-    if value_str.startswith('+'):
-        return value_str[1:]
-    return value_str
+    return value_str[1:] if value_str.startswith("+") else value_str
+
 
 def process_extracted_data(values):
-    """Process and clean the extracted data"""
-    processed_values = {"timestamp": values.get("timestamp", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))}
-
-    numeric_fields = [
-        "价格", "涨跌额", "最差收益率(YTW)", "到期收益率(YTM)", "流动性分数",
-        "G利差", "I利差", "T利差", "Z利差", "麦考利久期", "修正久期", "凸性",
-        "应付利息", "30天成交量"
-    ]
-
-    for field in numeric_fields:
+    processed = {"timestamp": values.get("timestamp", datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"))}
+    for field in NUMERIC_FIELDS:
         if field in values:
-            processed_values[field] = clean_numeric_value(values[field])
+            processed[field] = clean_numeric_value(values[field])
         else:
-            for suffix in ["_买价", "_中间价", "_卖价"]:
-                key = f"{field}{suffix}"
+            for suffix in ("_买价", "_中间价", "_卖价"):
+                key = field + suffix
                 if key in values:
-                    processed_values[key] = clean_numeric_value(values[key])
+                    processed[key] = clean_numeric_value(values[key])
+    return processed
 
-    return processed_values
 
-# =========================
-# S3 helpers (history in a single file)
-# =========================
+def verify_bond_identity(soup, bond):
+    # This is the product header, not a related-bonds table or a script containing
+    # other ISINs. Its selector is present in the site's published detail component.
+    header = soup.find("div", attrs={"_nk": "156Q1k"})
+    text = header.get_text(" ", strip=True) if header else ""
+    match = re.search(r"\bISIN\s*[:：]\s*([A-Z]{2}[A-Z0-9]{9}[0-9])\b", text, re.I)
+    if not match or match.group(1).upper() != bond["isin"]:
+        raise BondIdentityError("The visible bond detail ISIN is missing or does not match the configured instrument.")
+
+
+def build_record(soup, bond):
+    verify_bond_identity(soup, bond)
+    record = process_extracted_data(extract_bond_data(soup))
+    try:
+        mid_price = float(record.get("价格_中间价"))
+    except (TypeError, ValueError):
+        raise ValueError("No usable mid price was captured.") from None
+    if not math.isfinite(mid_price) or mid_price <= 0:
+        raise ValueError("No usable mid price was captured.")
+    record.update({key: bond[key] for key in ("isin", "symbol", "issuer", "couponRate", "maturityDate", "sourceUrl")})
+    return record
+
+
+def scrape_bond(driver, bond):
+    from selenium.webdriver.support.ui import WebDriverWait
+
+    driver.get(bond["sourceUrl"])
+    # Wait for both the identity and a usable quote, rather than appending a
+    # timestamp-only record while the SPA is still loading or showing a login.
+    def ready(browser):
+        try:
+            return build_record(BeautifulSoup(browser.page_source, "html.parser"), bond)
+        except ValueError:
+            return False
+    return WebDriverWait(driver, 25).until(ready)
+
+
 def s3_client():
-    """Create an S3 client using default AWS credential chain (env, profile, role)."""
-    return boto3.client("s3", region_name=AWS_REGION)
+    import boto3
+    return boto3.client("s3", region_name=os.getenv("AWS_REGION", AWS_REGION))
 
-def load_history_from_s3():
-    """Load the existing JSON history array from S3. Return [] if not found."""
-    s3 = s3_client()
+
+def load_history_from_s3(history_key=S3_HISTORY_KEY):
     try:
-        obj = s3.get_object(Bucket=S3_BUCKET, Key=S3_HISTORY_KEY)
-        body = obj["Body"].read()
-        data = json.loads(body.decode("utf-8"))
-        if isinstance(data, list):
-            return data
-        # If the file exists but isn't a list, wrap it
-        return [data]
-    except ClientError as e:
-        code = e.response.get("Error", {}).get("Code")
-        if code in ("NoSuchKey", "404"):
-            print("ℹ️ No existing history file in S3. A new one will be created.")
+        obj = s3_client().get_object(Bucket=os.getenv("S3_BUCKET", S3_BUCKET), Key=history_key)
+    except Exception as error:
+        code = getattr(error, "response", {}).get("Error", {}).get("Code")
+        if code in ("NoSuchKey", "NotFound", "404"):
             return []
-        print(f"❌ Error reading history from S3: {e}")
-        return []
-    except (BotoCoreError, Exception) as e:
-        print(f"❌ Error reading history from S3: {e}")
-        return []
+        # A denied, failed, or malformed read must not erase an existing history.
+        raise
+    data = json.loads(obj["Body"].read().decode("utf-8"))
+    if not isinstance(data, list):
+        raise ValueError("Bond history must be a JSON list.")
+    return data
 
-def save_history_to_s3(history_list):
-    """Save the full history list back to S3."""
-    s3 = s3_client()
+
+def validate_history(history, bond):
+    for record in history:
+        if not isinstance(record, dict):
+            raise BondIdentityError("Bond history contains an invalid record.")
+        identity = record.get("isin")
+        allow_legacy = bond["isin"] == "XS3298830434" and "isin" not in record
+        if not allow_legacy and identity != bond["isin"]:
+            raise BondIdentityError("Existing history contains a different or unidentified instrument.")
+
+
+def save_history_to_s3(history_list, history_key=S3_HISTORY_KEY, isin=None):
     try:
-        payload = json.dumps(history_list, ensure_ascii=False, indent=2).encode("utf-8")
-        s3.put_object(
-            Bucket=S3_BUCKET,
-            Key=S3_HISTORY_KEY,
-            Body=payload,
-            ContentType="application/json; charset=utf-8"
-        )
-        print(f"✅ Saved history to s3://{S3_BUCKET}/{S3_HISTORY_KEY} (records={len(history_list)})")
+        params = {
+            "Bucket": os.getenv("S3_BUCKET", S3_BUCKET), "Key": history_key,
+            "Body": json.dumps(history_list, ensure_ascii=False, indent=2).encode("utf-8"),
+            "ContentType": "application/json; charset=utf-8",
+            "CacheControl": "no-cache, max-age=0, must-revalidate",
+        }
+        if isin:
+            params["Metadata"] = {"isin": isin}
+        s3_client().put_object(**params)
+        print(f"Saved {len(history_list)} records to {history_key}")
         return True
-    except (BotoCoreError, ClientError) as e:
-        print(f"❌ Failed to write history to S3: {e}")
+    except Exception as error:
+        print(f"History write failed for {history_key}: {type(error).__name__}")
         return False
 
-# Optional: local backup for peace of mind
-def save_local_backup(history_list):
-    if not LOCAL_BACKUP_JSON:
-        return
-    try:
-        with open(LOCAL_BACKUP_JSON, "w", encoding="utf-8") as f:
-            json.dump(history_list, f, ensure_ascii=False, indent=2)
-        print(f"💾 Local backup: {LOCAL_BACKUP_JSON}")
-    except Exception as e:
-        print(f"⚠️ Failed local backup: {e}")
 
-# =========================
-# Main
-# =========================
+def save_local_backup(history_list, backup_path=None):
+    path = backup_path if backup_path is not None else os.getenv("LOCAL_BACKUP_JSON", LOCAL_BACKUP_JSON)
+    if path:
+        try:
+            with open(path, "w", encoding="utf-8") as backup:
+                json.dump(history_list, backup, ensure_ascii=False, indent=2)
+        except OSError as error:
+            print(f"Local backup failed: {type(error).__name__}")
+
+
+def persist_record(bond, record, history_limit):
+    if record.get("isin") != bond["isin"]:
+        raise BondIdentityError("Captured record does not match the configured instrument.")
+    history = load_history_from_s3(bond["historyKey"])
+    validate_history(history, bond)
+    history = (history + [record])[-history_limit:]
+    if not save_history_to_s3(history, bond["historyKey"], bond["isin"]):
+        return False
+    save_local_backup(history, bond["backupPath"])
+    return True
+
+
 def main():
+    phone, password = os.getenv("SITE_PHONE"), os.getenv("SITE_PASSWORD")
+    try:
+        bonds = bond_configs()
+        history_limit = int(os.getenv("MAX_HISTORY", str(MAX_HISTORY)))
+        if history_limit <= 0:
+            raise ValueError("MAX_HISTORY must be positive.")
+    except ValueError as error:
+        print(f"Invalid scraper configuration: {error}")
+        return 1
+    if not phone or not password:
+        print("Site credentials are not configured; attempting public access.")
     driver = None
-    if not LOGIN_PHONE or not LOGIN_PASSWORD:
-        print("⚠️ SITE_PHONE / SITE_PASSWORD not set in environment. Attempting without login…")
-
-    # 1) Launch browser & retry login modal detection
-    login_modal_ready = False
+    ready = False
     for attempt in range(MAX_RETRIES):
         try:
             driver = start_browser()
-            if LOGIN_PHONE and LOGIN_PASSWORD:
-                if wait_for_login_modal(driver, attempt, MAX_RETRIES, RETRY_WAIT):
-                    login_modal_ready = True
-                    break
-            else:
-                login_modal_ready = True
+            if not phone or not password or wait_for_login_modal(driver, attempt, MAX_RETRIES, RETRY_WAIT):
+                ready = True
                 break
-        except WebDriverException as e:
-            print(f"❌ WebDriver error: {e}")
+        except Exception as error:
+            print(f"Browser startup failed: {type(error).__name__}")
+            if driver:
+                driver.quit()
             time.sleep(RETRY_WAIT)
-
-    if not login_modal_ready:
-        print("🚫 Failed to detect login modal after retries. Exiting.")
-        if driver:
-            driver.quit()
+    if not ready:
         return 1
-
-    # 2) Fill in login form (if creds provided)
+    failed = False
     try:
-        if LOGIN_PHONE and LOGIN_PASSWORD:
-            # Use the correct selectors based on the actual HTML structure
-            phone_input = driver.find_element(By.XPATH, '//input[@placeholder="请输入手机号"]')
-            phone_input.send_keys(LOGIN_PHONE)
-            pwd_input = driver.find_element(By.XPATH, '//input[@placeholder="请输入密码"]')
-            pwd_input.send_keys(LOGIN_PASSWORD)
-            login_btn = driver.find_element(By.XPATH, '//button[@type="submit"]//span[text()="登 录"]/..')
-            login_btn.click()
-            print("✅ Login form submitted")
-            time.sleep(5)
-    except Exception as e:
-        print(f"❌ Error filling login form: {e}")
-        driver.quit()
+        if phone and password:
+            submit_login(driver, phone, password)
+        # One authenticated browser serves both instruments in the same ECS run.
+        # A failure for one instrument does not prevent updating the other one.
+        for bond in bonds:
+            try:
+                record = scrape_bond(driver, bond)
+                if not persist_record(bond, record, history_limit):
+                    failed = True
+            except Exception as error:
+                failed = True
+                print(f"Capture failed for {bond['isin']}: {type(error).__name__}")
+    except Exception as error:
+        print(f"Site login failed: {type(error).__name__}")
         return 1
-
-    # 3) Load the bond detail page
-    driver.get(BOND_DETAIL_URL)
-    time.sleep(3)
-
-    # 4) Parse HTML & extract
-    try:
-        html = driver.page_source
-        soup = BeautifulSoup(html, 'html.parser')
-        raw_values = extract_bond_data(soup)
-        new_record = process_extracted_data(raw_values)
-        print("✅ Extracted a new record.")
-    except Exception as e:
-        print(f"❌ Error extracting bond data: {e}")
-        new_record = {"timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
     finally:
         driver.quit()
+    return 2 if failed else 0
 
-    # 5) Load existing history from S3, append, trim, and save back
-    history = load_history_from_s3()
-    history.append(new_record)
-    if len(history) > MAX_HISTORY:
-        history = history[-MAX_HISTORY:]  # keep most recent MAX_HISTORY
-
-    # Save to S3 (single file with full history)
-    ok = save_history_to_s3(history)
-
-    # Optional local backup
-    if ok and LOCAL_BACKUP_JSON:
-        save_local_backup(history)
-
-    return 0 if ok else 2
 
 if __name__ == "__main__":
+    # CLI deployments retain .env support. Imports and offline tests never read it.
+    from dotenv import load_dotenv
+    load_dotenv()
     raise SystemExit(main())

@@ -16,7 +16,7 @@ const AWS_CONFIG = {
     s3BucketName: 'gold-rain-investment-portfolio-bucket', // Replace with your S3 bucket name
     s3Region: 'us-east-1', // Replace with your S3 bucket region
 
-    // Public identity of the shared bond held by all five investors.
+    // Default public identity for legacy holdings without instrument metadata.
     bond: {
         symbol: 'FTLNHD 11.8 03/09/29',
         issuer: 'New Metro Global Limited',
@@ -232,6 +232,12 @@ class AWSServices {
             Bucket: AWS_CONFIG.s3BucketName,
             Key: key
         };
+
+        if (typeof key === 'string' && key.startsWith('portfolios/')) {
+            // A response override changes the signed GET URL as well as the
+            // cache header, bypassing browser copies of pre-migration JSON.
+            params.ResponseCacheControl = 'no-store, max-age=0';
+        }
 
         return new Promise((resolve, reject) => {
             this.s3.getObject(params, (err, data) => {

@@ -3,15 +3,61 @@
 from datetime import datetime, timedelta, timezone
 import ipaddress
 import json
+import math
 import os
 import re
 import time
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote_plus, urlsplit, urlunsplit
 
 
 NEWS_DOMAINS = ["97caijing.com", "www.97caijing.com", "old.97caijing.com"]
 MAX_SOURCES = 6
 CALL_TIMEOUT_SECONDS = 3
+PUBLIC_BOND_FIELDS = frozenset({"assetClass", "name", "issuer", "isin", "symbol", "couponRate", "maturityDate"})
+_BONDS = {
+    "XS3298830434": {
+        "assetClass": "bond", "symbol": "FTLNHD 11.8 03/09/29", "issuer": "New Metro Global Limited",
+        "isin": "XS3298830434", "name": "新城发展 / Seazen Group 11.8% 2029年3月9日到期担保优先票据",
+        "couponRate": "11.8", "maturityDate": "2029-03-09",
+    },
+    "XS3099012406": {
+        "assetClass": "bond", "symbol": "FUTLAN 11.88 06/26/28", "issuer": "SEAZEN GROUP LTD",
+        "isin": "XS3099012406", "name": "FUTLAN 11.88 06/26/28 Corp",
+        "couponRate": "11.88", "maturityDate": "2028-06-26",
+    },
+}
+_BOND_PRICE_KEYS = {
+    "XS3298830434": "bond_values_093027.json",
+    "XS3099012406": "bond_values_062628.json",
+}
+_BOND_REFERENCE_URLS = {
+    "XS3298830434": (
+        "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0310/2026031000217.pdf",
+        "https://links.sgx.com/1.0.0/corporate-announcements/V42LLZQE3RMMA84E/fa822f4b1e66bc0607e1fd3c68ae29df7e8d7c02a68fb152bb60cd271a3e2745",
+    ),
+    "XS3099012406": (
+        "https://www.hkexnews.hk/listedco/listconews/sehk/2025/0630/2025063000574_c.pdf",
+        "https://links.sgx.com/1.0.0/prospectus-circulars/55163",
+    ),
+}
+
+
+def public_bond_reference_urls(metadata):
+    """Return server-owned official references for the exact supported ISIN."""
+    isin = metadata.get("isin") if isinstance(metadata, dict) else None
+    return list(_BOND_REFERENCE_URLS.get(isin, ())) if isinstance(isin, str) else []
+
+
+def _symbol(value):
+    return re.sub(r"[^A-Z0-9]", "", str(value).upper()).removesuffix("CORP")
+
+
+def bond_price_key(metadata):
+    """Only server-owned instrument mappings may select S3 market objects."""
+    canonical = _BONDS.get(metadata.get("isin"))
+    if not canonical or any(metadata.get(key) != value for key, value in canonical.items()):
+        return None
+    return _BOND_PRICE_KEYS[canonical["isin"]]
 
 
 def redact_public_question(question, private_values=(), public_values=()):
@@ -21,8 +67,14 @@ def redact_public_question(question, private_values=(), public_values=()):
         if value:
             text = text.replace(value, " ")
     placeholders = {}
-    for index, value in enumerate(public_values):
-        if isinstance(value, str) and value and value in text:
+    # Protect complete identifiers before their substrings in a stable order.
+    # JSON/HMAC canonicalization reorders metadata keys, so redaction must not
+    # depend on dict iteration order. Bare coupons/dates remain numeric private
+    # input and must not exempt an identically valued investment amount.
+    public_strings = {value for value in public_values if isinstance(value, str) and value
+                      and re.search(r"[^\W\d_]", value, flags=re.UNICODE)}
+    for index, value in enumerate(sorted(public_strings, key=lambda value: (-len(value), value))):
+        if value in text:
             marker = "PUBLICALLOWED" + chr(65 + index)
             placeholders[marker] = value
             text = text.replace(value, marker)
@@ -40,7 +92,30 @@ def redact_public_question(question, private_values=(), public_values=()):
     return " ".join(text.split())[:1200]
 
 
-def public_bond_metadata():
+def public_bond_metadata(holding=None):
+    if holding is not None:
+        if not isinstance(holding, dict):
+            return {"assetClass": "bond"}
+        identity_fields = PUBLIC_BOND_FIELDS - {"assetClass"}
+        if not any(field in holding for field in identity_fields):
+            return dict(_BONDS["XS3298830434"])
+        canonical = _BONDS.get(str(holding.get("isin", "")).strip().upper())
+        if not canonical:
+            return {"assetClass": "bond"}
+        if holding.get("symbol") and _symbol(holding["symbol"]) != _symbol(canonical["symbol"]):
+            return {"assetClass": "bond"}
+        if holding.get("issuer") and str(holding["issuer"]).strip().casefold() != canonical["issuer"].casefold():
+            return {"assetClass": "bond"}
+        if holding.get("maturityDate") and str(holding["maturityDate"])[:10] != canonical["maturityDate"]:
+            return {"assetClass": "bond"}
+        if holding.get("couponRate") is not None:
+            try:
+                coupon = float(holding["couponRate"])
+                if not math.isfinite(coupon) or abs(coupon - float(canonical["couponRate"])) > 0.000001:
+                    return {"assetClass": "bond"}
+            except (TypeError, ValueError):
+                return {"assetClass": "bond"}
+        return dict(canonical)
     # Deployment configuration is public product metadata, never investor records.
     # Ticker supplied by the user; legal issuer and ISIN verified against HKEX.
     # The legal issuer is New Metro Global Limited, not its parent group.
@@ -75,8 +150,8 @@ def _new_client(service):
     )
 
 
-def _plan_public_research(question, model_id, planner_client):
-    metadata = public_bond_metadata()
+def _plan_public_research(question, model_id, planner_client, metadata=None):
+    metadata = public_bond_metadata() if metadata is None else metadata
     request = {
         "anthropic_version": "bedrock-2023-05-31",
         "max_tokens": 256,
@@ -144,6 +219,21 @@ def safe_public_url(value):
         return None
 
 
+def public_source_identity(value):
+    """Ignore known tracking only; preserve document parameters and exact paths."""
+    url = safe_public_url(value)
+    if not url:
+        return None
+    parsed = urlsplit(url)
+    tracking_keys = {"gclid", "dclid", "fbclid", "msclkid", "mc_cid", "mc_eid"}
+    parts = []
+    for part in parsed.query.split("&"):
+        key = unquote_plus(part.split("=", 1)[0]).lower()
+        if not key.startswith("utm_") and key not in tracking_keys:
+            parts.append(part)
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "&".join(parts), ""))
+
+
 def _publication_time(value):
     if isinstance(value, datetime):
         value = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
@@ -180,7 +270,7 @@ def _append_sources(sources, results):
             return
 
 
-def collect_web_research(public_question, model_id, context=None, planner_client=None, search_client=None):
+def collect_web_research(public_question, model_id, context=None, planner_client=None, search_client=None, metadata=None):
     """At most one isolated planner and two searches; all failures are non-fatal."""
     as_of = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     package = {"sources": [], "webSearch": {"status": "disabled", "asOf": as_of}}
@@ -198,9 +288,10 @@ def collect_web_research(public_question, model_id, context=None, planner_client
             status["status"] = "unavailable"
             return package
         planner_client = planner_client or _new_client("bedrock-runtime")
+        metadata = public_bond_metadata() if metadata is None else metadata
         need_search, query, days = _plan_public_research(
-            redact_public_question(public_question, public_values=public_bond_metadata().values()),
-            model_id, planner_client
+            redact_public_question(public_question, public_values=metadata.values()),
+            model_id, planner_client, metadata=metadata,
         )
         if not need_search:
             status["status"] = "not_needed"

@@ -9,6 +9,8 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
+from ai_chatbot_lambda.bond_returns import BOND_TERMS, accrued_per100
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -23,8 +25,8 @@ with patch.dict(sys.modules, {"boto3": boto3_stub, "botocore.config": botocore_c
     SPEC.loader.exec_module(chatbot)
 
 PORTFOLIOS = {
-    path.parent.name: json.loads(path.read_text())
-    for path in sorted((ROOT / "goldrain-dev" / "portfolios").glob("*/portfolio.json"))
+    item["sub"]: item["data"]
+    for item in json.loads((ROOT / "tests/fixtures/investor-portfolios.json").read_text())["portfolios"]
 }
 SUBS = list(PORTFOLIOS)
 PRICE = {
@@ -32,6 +34,12 @@ PRICE = {
     "价格_中间价": "98.5",
     "应付利息": "1.5",
 }
+PRICE_2028 = {
+    "timestamp": "2026-11-10 12:00:00", "isin": "XS3099012406",
+    "价格_中间价": "91.75", "应付利息": "0.75", "到期收益率(YTM)_中间价": "14.5",
+}
+NEW_BOND_SUB = next(sub for sub, data in PORTFOLIOS.items()
+                    if data["holdings"]["BOND"].get("isin") == "XS3099012406")
 
 
 class S3Error(Exception):
@@ -63,6 +71,8 @@ class ChatbotIdentityTests(unittest.TestCase):
     def read_fixture(Bucket, Key):
         if Key == chatbot.BOND_PRICE_KEY:
             data = [PRICE, PRICE]
+        elif Key == "bond_values_062628.json":
+            data = [PRICE_2028, PRICE_2028]
         else:
             data = PORTFOLIOS[Key.split("/")[1]]
         return {"Body": io.BytesIO(json.dumps(data).encode())}
@@ -77,8 +87,8 @@ class ChatbotIdentityTests(unittest.TestCase):
             "body": json.dumps(body or {"message": "What is my investment?"}),
         }
 
-    def test_all_five_investors_load_their_own_portfolio(self):
-        self.assertEqual(len(PORTFOLIOS), 5)
+    def test_all_investors_load_their_own_portfolio(self):
+        self.assertEqual(len(PORTFOLIOS), 6)
         for sub, portfolio in PORTFOLIOS.items():
             with self.subTest(sub=sub):
                 self.s3.reset_mock()
@@ -97,9 +107,14 @@ class ChatbotIdentityTests(unittest.TestCase):
     def test_three_hundred_thousand_portfolio_uses_its_own_values(self):
         sub = next(sub for sub, p in PORTFOLIOS.items()
                    if p["holdings"]["BOND"]["actualTradeAmount"] == 300000)
-        analysis = chatbot.build_analysis_data(PORTFOLIOS[sub], PRICE, PRICE)
+        data = json.loads(json.dumps(PORTFOLIOS[sub]))
+        data["holdings"]["BOND"].pop("incomeAccounting", None)
+        analysis = chatbot.build_analysis_data(data, PRICE, PRICE, as_of="2026-12-06")
         self.assertEqual(analysis["actualTradeAmount"], 300000)
-        self.assertAlmostEqual(analysis["dirtyMarketValueEstimate"], 303909)
+        self.assertAlmostEqual(analysis["cleanMarketValueEstimate"], data["holdings"]["BOND"]["nominalPrincipal"] * 0.985)
+        self.assertEqual(analysis["bondReturns"]["status"], "unconfigured")
+        self.assertIsNone(analysis["dirtyMarketValueEstimate"])
+        self.assertIsNone(analysis["unrealizedPnlDirtyEstimate"])
 
     def test_http_api_jwt_authorizer_supported(self):
         result = chatbot.lambda_handler(self.event(http_api=True), None)
@@ -401,6 +416,181 @@ class ChatbotIdentityTests(unittest.TestCase):
         context.get_remaining_time_in_millis.return_value = 15000
         self.assertEqual(chatbot.retrieve_from_knowledge_base("Contract details?", context=context), [])
         self.kb.retrieve.assert_not_called()
+
+    def test_2028_holding_uses_its_own_price_feed_and_product_context(self):
+        result = chatbot.lambda_handler(self.event(NEW_BOND_SUB), None)
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual([call.kwargs["Key"] for call in self.s3.get_object.call_args_list], [
+            f"portfolios/{NEW_BOND_SUB}/portfolio.json", "bond_values_062628.json",
+        ])
+        body = json.loads(result["body"])
+        self.assertEqual(body["marketData"]["status"], "available")
+        self.assertEqual(body["marketData"]["isin"], "XS3099012406")
+        request = json.loads(self.bedrock.invoke_model.call_args.kwargs["body"])
+        prompt = request["messages"][0]["content"]
+        expected_clean = PORTFOLIOS[NEW_BOND_SUB]["holdings"]["BOND"]["nominalPrincipal"] * float(PRICE_2028["价格_中间价"]) / 100
+        self.assertIn('"cleanMarketValueEstimate": ' + json.dumps(expected_clean), prompt,
+                      "Matching 2028 clean quote is missing")
+        self.assertIn("SEAZEN GROUP LTD", prompt)
+        self.assertNotIn("XS3298830434", prompt)
+        self.assertNotIn("New Metro Global Limited", prompt)
+        query = self.kb.retrieve.call_args.kwargs["retrievalQuery"]["text"]
+        self.assertIn("XS3099012406", query)
+        self.assertNotIn("XS3298830434", query)
+
+    def test_missing_or_mistagged_2028_prices_never_use_the_2029_feed(self):
+        for records in ([PRICE], [{**PRICE_2028, "isin": "XS3298830434"}],
+                        [PRICE_2028, {**PRICE_2028, "isin": "XS3298830434"}], [PRICE_2028, PRICE], []):
+            with self.subTest(records=len(records)):
+                self.s3.reset_mock()
+                self.bedrock.reset_mock()
+                def get_object(Bucket, Key):
+                    if Key == "bond_values_062628.json":
+                        return {"Body": io.BytesIO(json.dumps(records).encode())}
+                    return self.read_fixture(Bucket=Bucket, Key=Key)
+                self.s3.get_object.side_effect = get_object
+                result = chatbot.lambda_handler(self.event(NEW_BOND_SUB), None)
+                self.assertEqual(result["statusCode"], 200)
+                self.assertEqual(json.loads(result["body"])["marketData"]["status"], "unavailable")
+                self.assertNotIn(chatbot.BOND_PRICE_KEY, [call.kwargs["Key"] for call in self.s3.get_object.call_args_list])
+                prompt = json.loads(self.bedrock.invoke_model.call_args.kwargs["body"])["messages"][0]["content"]
+                expected_cost = PORTFOLIOS[NEW_BOND_SUB]["holdings"]["BOND"]["actualTradeAmount"]
+                self.assertIn('"actualTradeAmount": ' + json.dumps(expected_cost), prompt)
+                self.assertIn('"dirtyMarketValueEstimate": null', prompt)
+                self.assertIn('"latestMidPrice": null', prompt)
+
+    def test_unknown_instrument_and_client_price_key_cannot_select_an_s3_object(self):
+        data = json.loads(json.dumps(PORTFOLIOS[NEW_BOND_SUB]))
+        data["holdings"]["BOND"].update(isin="UNKNOWN", priceDataKey="portfolios/other/portfolio.json")
+        with patch.object(chatbot, "read_json_from_s3", return_value=data) as read:
+            result = chatbot.lambda_handler(self.event(NEW_BOND_SUB), None)
+        self.assertEqual(result["statusCode"], 200)
+        read.assert_called_once_with(chatbot.BUCKET_NAME, f"portfolios/{NEW_BOND_SUB}/portfolio.json")
+        self.assertEqual(json.loads(result["body"])["marketData"]["status"], "unconfigured")
+
+    def test_2029_history_accepts_only_legacy_and_correctly_tagged_records(self):
+        metadata = chatbot.public_bond_metadata({})
+        records = [PRICE, {**PRICE, "isin": "XS3298830434", "timestamp": "2027-01-01 00:00:00"}]
+        with patch.object(chatbot, "read_json_from_s3", return_value=records):
+            latest, _, market = chatbot.load_bond_prices(metadata)
+        self.assertEqual(latest, records[-1])
+        self.assertEqual(market["status"], "available")
+
+    def test_2029_history_rejects_the_entire_feed_when_any_record_has_another_isin(self):
+        metadata = chatbot.public_bond_metadata({})
+        for records in ([PRICE, PRICE_2028], [PRICE_2028, PRICE], [PRICE, {**PRICE, "isin": None}]):
+            with self.subTest(records=len(records)), patch.object(chatbot, "read_json_from_s3", return_value=records):
+                latest, first, market = chatbot.load_bond_prices(metadata)
+                self.assertEqual((latest, first), ({}, {}))
+                self.assertEqual(market["status"], "unavailable")
+
+    def test_missing_2028_s3_object_keeps_personal_values_without_substituting_quotes(self):
+        metadata = chatbot.public_bond_metadata(PORTFOLIOS[NEW_BOND_SUB]["holdings"]["BOND"])
+        with patch.object(chatbot, "read_json_from_s3", side_effect=S3Error("NoSuchKey")) as read:
+            latest, first, market = chatbot.load_bond_prices(metadata)
+        read.assert_called_once_with(chatbot.BUCKET_NAME, "bond_values_062628.json")
+        analysis = chatbot.build_analysis_data(PORTFOLIOS[NEW_BOND_SUB], latest, first)
+        self.assertEqual(market["status"], "unavailable")
+        holding = PORTFOLIOS[NEW_BOND_SUB]["holdings"]["BOND"]
+        self.assertEqual(analysis["actualTradeAmount"], holding["actualTradeAmount"])
+        self.assertEqual(analysis["nominalPrincipal"], holding["nominalPrincipal"])
+        self.assertIsNone(analysis["dirtyMarketValueEstimate"])
+        self.assertIsNone(analysis["returnPctDirtyEstimate"])
+
+    def test_async_new_bond_sends_only_current_public_identity_and_redacted_question(self):
+        message = f"FUTLAN 11.88 06/26/28 issuer news? {NEW_BOND_SUB} $100000"
+        with patch.dict("os.environ", {"AI_PROVIDER": "openai", "WEB_SEARCH_ENABLED": "true"}), \
+                patch.object(chatbot, "start_research", return_value=self.pending_job()) as start:
+            result = chatbot.lambda_handler(self.event(NEW_BOND_SUB, {"message": message, "asyncResearch": True}), None)
+        self.assertEqual(result["statusCode"], 202)
+        public_question = start.call_args.args[0]
+        metadata = start.call_args.kwargs["metadata"]
+        self.assertIn("FUTLAN 11.88 06/26/28", public_question)
+        self.assertNotIn(NEW_BOND_SUB, public_question)
+        self.assertNotIn("100000", public_question)
+        self.assertEqual(metadata["isin"], "XS3099012406")
+        self.assertNotIn("actualTradeAmount", metadata)
+        self.assertEqual(self.s3.get_object.call_count, 1)
+        self.kb.retrieve.assert_not_called()
+
+    def test_contract_accounting_is_private_and_cannot_be_overridden_by_request_body(self):
+        terms = BOND_TERMS["XS3099012406"]
+        holding = {
+            "isin": "XS3099012406", "nominalPrincipal": 50000, "actualTradeAmount": 50000,
+            "avgCost": 96.55, "purchaseDate": "2026-11-09", "incomeAccounting": {
+                "version": 1, "distributionPolicy": "retain_until_exit",
+                "purchaseAccruedInterestPer100": float(accrued_per100(terms, "2026-11-09")),
+                "openingInterestSource": "contractual_30_360", "paymentsConfirmedThrough": "2026-12-06",
+                "confirmationSource": "operator_confirmed_schedule", "couponPayments": [],
+                "operatorNote": "PRIVATE_INCOME_LEDGER_SENTINEL",
+            },
+        }
+        portfolio = {"userId": SUBS[0], "email": "synthetic@example.com", "holdings": {"BOND": holding}}
+        analysis = chatbot.build_analysis_data(portfolio, PRICE_2028, PRICE_2028, as_of="2026-12-06")
+        self.assertEqual(analysis["latestAccruedInterestPer100"], 5.28)
+        self.assertEqual(analysis["bondReturns"]["cumulativeInterest"], 445.5)
+        self.assertEqual(analysis["bondReturns"]["totalGainLoss"], -1485)
+        package = {"sources": [], "webSearch": {"status": "unavailable", "asOf": "2026-12-06T00:00:00Z"}}
+        body = {"message": "Latest issuer news? I invested $50000.", "incomeAccounting": {"retainedCouponCash": 999999}}
+        with patch.dict("os.environ", {"AI_PROVIDER": "openai", "WEB_SEARCH_ENABLED": "true"}), \
+                patch.object(chatbot, "read_json_from_s3", side_effect=[portfolio, [PRICE_2028, PRICE_2028]]), \
+                patch.object(chatbot, "build_analysis_data", return_value=analysis), \
+                patch.object(chatbot, "collect_openai_research", return_value=package) as collect, \
+                patch.object(chatbot, "generate_answer", return_value="Your calculated return.") as generate:
+            response = chatbot.lambda_handler(self.event(body=body), None)
+        self.assertEqual(response["statusCode"], 200)
+        self.assertEqual(json.loads(response["body"])["bondReturns"]["totalGainLoss"], -1485)
+        research_request = json.dumps({"question": collect.call_args.args[0], **collect.call_args.kwargs})
+        for private in ("incomeAccounting", "couponPayments", "PRIVATE_INCOME_LEDGER_SENTINEL", "50000", "synthetic@example.com", SUBS[0]):
+            self.assertNotIn(private, research_request)
+        self.assertTrue("PRIVATE_INCOME_LEDGER_SENTINEL" in generate.call_args.args[0], "Private final context lost its ledger")
+
+    def test_wrong_account_is_rejected_before_interest_calculation(self):
+        foreign = {"userId": SUBS[1], "holdings": {"BOND": {"incomeAccounting": "PRIVATE_SENTINEL"}}}
+        with patch.object(chatbot, "read_json_from_s3", return_value=foreign), \
+                patch.object(chatbot, "calculate_bond_returns") as calculate:
+            result = chatbot.lambda_handler(self.event(SUBS[0]), None)
+        self.assertEqual(result["statusCode"], 403)
+        calculate.assert_not_called()
+
+    def test_future_market_quote_cannot_reappear_in_legacy_analysis_fields(self):
+        holding = {
+            "isin": "XS3099012406", "nominalPrincipal": 50000, "actualTradeAmount": 50000,
+            "avgCost": 96.55, "purchaseDate": "2026-11-09", "incomeAccounting": {
+                "version": 1, "distributionPolicy": "retain_until_exit",
+                "purchaseAccruedInterestPer100": 4.389, "openingInterestSource": "contractual_30_360",
+                "paymentsConfirmedThrough": "2026-12-06", "confirmationSource": "operator_confirmed_schedule",
+                "couponPayments": [],
+            },
+        }
+        price = {**PRICE_2028, "timestamp": "2026-12-07T00:00:00Z"}
+        analysis = chatbot.build_analysis_data({"holdings": {"BOND": holding}}, price, price, as_of="2026-12-06")
+        self.assertEqual(analysis["bondReturns"]["cumulativeInterest"], 445.5)
+        self.assertIn("future_market_price_ignored", analysis["bondReturns"]["reasons"])
+        for field in ("latestMidPrice", "latestYtmMid", "cleanMarketValueEstimate", "dirtyMarketValueEstimate",
+                      "unrealizedPnlCleanEstimate", "unrealizedPnlDirtyEstimate", "priceChangeFromAvgCost"):
+            self.assertIsNone(analysis[field])
+        portfolio = {"userId": SUBS[0], "holdings": {"BOND": holding}}
+        with patch.object(chatbot, "read_json_from_s3", side_effect=[portfolio, [price]]), \
+                patch.object(chatbot, "build_analysis_data", return_value=analysis):
+            result = chatbot.lambda_handler(self.event(), None)
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["marketData"]["status"], "unavailable")
+
+    def test_completed_job_for_a_changed_bond_is_not_replayed_or_used(self):
+        job = {**self.completed_job(), "bondMetadata": chatbot.public_bond_metadata({})}
+        with patch.dict("os.environ", {"AI_PROVIDER": "openai"}), \
+                patch.object(chatbot, "poll_research", return_value=job), \
+                patch.object(chatbot, "start_research") as start, \
+                patch.object(chatbot, "generate_answer") as answer:
+            result = chatbot.lambda_handler(self.event(NEW_BOND_SUB, {
+                "action": "poll", "jobToken": "signed-job", "message": "News?",
+            }), None)
+        self.assertEqual(result["statusCode"], 400)
+        self.assertEqual(self.s3.get_object.call_count, 1)
+        self.kb.retrieve.assert_not_called()
+        start.assert_not_called()
+        answer.assert_not_called()
 
 
 if __name__ == "__main__":

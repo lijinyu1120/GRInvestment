@@ -93,14 +93,20 @@ def public_checks():
     with ThreadPoolExecutor(max_workers=5) as pool:
         statuses = list(pool.map(lambda url: request(url)[0], urls))
     assert all(status == 403 for status in statuses), f"Anonymous portfolio statuses: {statuses}"
-    print("All five portfolios: anonymous reads denied via S3 REST, S3 website, and CloudFront", flush=True)
+    print("All portfolios: anonymous reads denied via S3 REST, S3 website, and CloudFront", flush=True)
     for name in ("login.html", "dashboard.html", "aws-config.js", "portfolio.js", "price-service.js"):
         code, _, body = request(domain + "/" + name)
         assert code == 200, f"Static asset unavailable: {name} ({code})"
         assert body == (ROOT / "goldrain-dev" / name).read_bytes(), f"Cached frontend differs: {name}"
-    code, _, _ = request(domain + "/bond_values_093027.json")
-    assert code == 200
-    print("Published HTML/JS match local release; shared price data remains accessible", flush=True)
+    for key, isin in (("bond_values_093027.json", "XS3298830434"),
+                      ("bond_values_062628.json", "XS3099012406")):
+        code, _, body = request(domain + "/" + key)
+        assert code == 200, f"Bond feed unavailable: {key} ({code})"
+        records = json.loads(body)
+        assert isinstance(records, list) and records, f"Empty bond feed: {key}"
+        assert all(isinstance(row, dict) and (row.get("isin") == isin
+            or isin == "XS3298830434" and "isin" not in row) for row in records), f"Wrong instrument in feed: {key}"
+    print("Published HTML/JS match local release; both instrument-specific price feeds are available", flush=True)
     (RELEASE / "public-checks.json").write_text(json.dumps({
         "apiUnauthenticatedStatus": 401, "corsPreflightPassed": True,
         "anonymousPrivateObjectChecks": len(statuses), "allDenied": True,

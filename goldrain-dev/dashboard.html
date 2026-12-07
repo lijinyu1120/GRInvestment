@@ -152,7 +152,7 @@
 
         .portfolio-stats {
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
+            grid-template-columns: repeat(4, minmax(0, 1fr));
             gap: 25px;
         }
 
@@ -230,6 +230,18 @@
             color: #a8d8ff;
             font-weight: 400;
         }
+
+        .income-attribution-row {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px 16px;
+            padding: 16px 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.12);
+        }
+        .income-attribution-row:last-child { border-bottom: 0; font-weight: 700; }
+        .income-attribution-value { font-size: 1.3em; margin-left: auto; overflow-wrap: anywhere; }
 
         /* Special styling for gain/loss card */
         .stat-card.gain-loss {
@@ -727,7 +739,7 @@
         /* Large Tablets (769px - 1024px) */
         @media (min-width: 769px) and (max-width: 1024px) {
             .portfolio-stats {
-                grid-template-columns: repeat(4, 1fr);
+                grid-template-columns: repeat(2, minmax(0, 1fr));
             }
             
             .stat-value {
@@ -760,7 +772,7 @@
             }
             
             .portfolio-stats {
-                grid-template-columns: repeat(4, 1fr);
+                grid-template-columns: repeat(2, minmax(0, 1fr));
                 gap: 10px;
             }
             
@@ -791,6 +803,12 @@
             .stat-card h3 {
                 font-size: 0.8em;
             }
+        }
+
+        @media (max-width: 768px) {
+            .portfolio-stats { grid-template-columns: 1fr; }
+            .income-attribution-row { padding: 14px 4px; }
+            .income-attribution-value { font-size: 1.15em; }
         }
 
         /* ── AI Chatbot Widget ── */
@@ -1087,13 +1105,13 @@
                 <div class="portfolio-stats">
                     <div class="stat-card">
                         <h3>基金净值</h3>
-                        <div class="stat-value neutral" id="navValue">$0.00</div>
+                        <div class="stat-value neutral" id="navValue">—</div>
                         <div class="stat-en-label">Net Asset Value</div>
                     </div>
                     <div class="stat-card gain-loss" id="totalReturnCard">
                         <h3>累计收益</h3>
-                        <div class="stat-value neutral" id="totalReturn">$0.00</div>
-                        <div class="stat-change" id="totalReturnPercent" style="font-size: 1.1em; font-weight: 600; margin-top: 5px;">0.00%</div>
+                        <div class="stat-value neutral" id="totalReturn">—</div>
+                        <div class="stat-change" id="totalReturnPercent" style="font-size: 1.1em; font-weight: 600; margin-top: 5px;">—</div>
                         <div class="stat-en-label">Total Return</div>
                     </div>
                     <div class="stat-card">
@@ -1150,6 +1168,29 @@
         let priceChart = null;
         let ytmData = []; // Stores YTM values parallel to chart data points
 
+        function capturePortfolioView() {
+            return {
+                manager: portfolioManager, portfolio: portfolioManager?.portfolio,
+                userId: portfolioManager?.userId, ownerVersion: portfolioManager?.initializationVersion,
+                service: priceService, priceVersion: priceService?.instrumentVersion
+            };
+        }
+
+        function isCurrentPortfolioView(view) {
+            return view.manager === portfolioManager && view.portfolio === portfolioManager?.portfolio
+                && view.userId === portfolioManager?.userId && view.ownerVersion === portfolioManager?.initializationVersion
+                && view.service === priceService && view.priceVersion === priceService?.instrumentVersion;
+        }
+
+        function clearPriceChart() {
+            ytmData = [];
+            if (priceChart?.data) {
+                priceChart.data.labels = [];
+                for (const dataset of priceChart.data.datasets) dataset.data = [];
+                priceChart.update();
+            }
+        }
+
         // Initialize the application
         async function initializeApp() {
             try {
@@ -1177,10 +1218,6 @@
                 // Use the same authenticated identity for the header and portfolio.
                 const user = await awsServices.getAuthenticatedUser();
                 document.getElementById('userEmail').textContent = user.email || '投资者';
-                if (AWS_CONFIG.bond) {
-                    document.getElementById('bondIdentity').textContent = AWS_CONFIG.bond.symbol;
-                    document.getElementById('bondIsin').textContent = `ISIN：${AWS_CONFIG.bond.isin}`;
-                }
 
                 // Update credentials with current session FIRST
                 const session = await awsServices.getUserSession();
@@ -1194,7 +1231,9 @@
                 console.log('✅ Portfolio manager initialized');
 
                 // Initialize price service
-                priceService = new PriceDataService(awsServices);
+                priceService = new PriceDataService(awsServices, portfolioManager.portfolio.holdings.BOND);
+                clearPriceChart();
+                updatePortfolioSummary(null);
                 
                 // Initialize price updater
                 priceUpdater = new PriceUpdater(priceService, portfolioManager);
@@ -1240,35 +1279,39 @@
 
         // Load and display portfolio data
         async function loadPortfolioData() {
+            const view = capturePortfolioView();
             try {
                 // Get complete latest bond price data (price, accrued interest, YTM, etc.)
                 let latestBondData = null;
-                if (priceService) {
+                if (view.service) {
                     try {
-                        latestBondData = await priceService.getLatestBondPrice();
+                        latestBondData = await view.service.getLatestBondPrice();
                     } catch (error) {
                         console.warn('Failed to get current bond price:', error);
                     }
                 }
 
                 // Update portfolio summary with full bond data
-                updatePortfolioSummary(latestBondData);
+                if (isCurrentPortfolioView(view)) updatePortfolioSummary(latestBondData);
 
             } catch (error) {
                 console.error('Failed to load portfolio data:', error);
-                showError('Failed to load portfolio data.');
+                if (isCurrentPortfolioView(view)) showError('Failed to load portfolio data.');
             }
         }
 
         // Load and display market data
         async function loadMarketData() {
+            const view = capturePortfolioView();
             try {
-                if (!priceService) return;
+                if (!view.service) return;
 
-                const marketSummary = await priceService.getMarketSummary();
+                const marketSummary = await view.service.getMarketSummary();
+                if (!isCurrentPortfolioView(view)) return;
                 updateMarketDataDisplay(marketSummary);
 
             } catch (error) {
+                if (!isCurrentPortfolioView(view)) return;
                 console.error('Failed to load market data:', error);
                 const marketDataContent = document.getElementById('marketDataContent');
                 marketDataContent.innerHTML = `
@@ -1280,10 +1323,16 @@
             }
         }
 
-        // Update portfolio summary display
-        // latestBondData: result from priceService.getLatestBondPrice()
-        function updatePortfolioSummary(latestBondData) {
+        function formatIncomeAmount(value, signed = false) {
+            if (!Number.isFinite(value)) return '—';
+            return `${signed && value > 0 ? '+' : ''}${formatCurrency(value)}`;
+        }
+
+        function updatePortfolioSummary(latestBondData, asOf) {
             const bondHolding = portfolioManager.portfolio.holdings['BOND'];
+            const instrument = bondHolding ? PriceDataService.resolveBondInstrument(bondHolding) : null;
+            document.getElementById('bondIdentity').textContent = instrument?.symbol || '—';
+            document.getElementById('bondIsin').textContent = instrument ? `ISIN：${instrument.isin}` : '—';
             document.getElementById('investorPosition').style.display = bondHolding ? 'flex' : 'none';
             document.getElementById('emptyPortfolioMessage').style.display = bondHolding ? 'none' : 'block';
             document.getElementById('investmentCost').textContent = bondHolding
@@ -1293,81 +1342,36 @@
             document.getElementById('purchaseDate').textContent = bondHolding?.purchaseDate
                 ? new Date(bondHolding.purchaseDate).toLocaleDateString('zh-CN', { timeZone: 'UTC' }) : '—';
 
-            // ── 债券价格 & 到期收益率 (直接从 bond_values_093027 最新数据取) ──
             let midPrice = null;
             let ytm = null;
-            let accruedInterest = 0;
-
-            if (latestBondData) {
+            let marketTimestamp;
+            if (latestBondData && instrument
+                && (Object.prototype.hasOwnProperty.call(latestBondData, 'isin')
+                    ? latestBondData.isin === instrument.isin : instrument.allowUntaggedHistory)) {
                 midPrice = Number.isFinite(latestBondData.midPrice) ? latestBondData.midPrice : null;
                 ytm = Number.isFinite(latestBondData.midYTM) ? latestBondData.midYTM : null;
-                // 应付利息 per 100 face value (cumulative since last coupon)
-                accruedInterest = parseFloat(latestBondData.accruedInterest) || 0;
+                marketTimestamp = latestBondData.timestamp;
             }
 
-            // Shared calculations use this investor's face value and actual cost.
-            const summary = portfolioManager.getPortfolioSummary(midPrice, accruedInterest);
-            const nav = bondHolding ? summary.totalValue : null;
+            // Accrual comes from this holding's purchase date and contractual
+            // schedule. A quote's current-period accrued interest is not a
+            // substitute for the investor's complete holding-period income.
+            const summary = portfolioManager.getPortfolioSummary(midPrice, 0, asOf, marketTimestamp);
+            document.getElementById('navValue').textContent = bondHolding
+                ? formatIncomeAmount(summary.totalValue) : '—';
             const totalReturn = bondHolding ? summary.totalGainLoss : null;
             const totalReturnPercent = bondHolding ? summary.totalGainLossPercent : null;
-
-            // ── 渲染四个卡片 ──
-
-            // 1. 基金净值
-            const navEl = document.getElementById('navValue');
-            if (nav !== null) {
-                navEl.textContent = formatCurrency(nav);
-            } else {
-                navEl.textContent = '—';
-            }
-
-            // 2. 累计收益
             const returnEl = document.getElementById('totalReturn');
+            returnEl.textContent = formatIncomeAmount(totalReturn, true);
+            returnEl.className = 'stat-value ' + (totalReturn > 0 ? 'positive' : totalReturn < 0 ? 'negative' : 'neutral');
             const returnPctEl = document.getElementById('totalReturnPercent');
-            const returnCard = document.getElementById('totalReturnCard');
-
-            if (totalReturn !== null) {
-                const sign = totalReturn >= 0 ? '+' : '';
-                returnEl.textContent = `${sign}${formatCurrency(totalReturn)}`;
-                returnPctEl.textContent = totalReturnPercent === null ? '—' : `${sign}${totalReturnPercent.toFixed(2)}%`;
-
-                if (totalReturn > 0) {
-                    returnEl.className = 'stat-value positive';
-                    returnPctEl.style.color = '#4ade80';
-                    returnCard.className = 'stat-card gain-loss';
-                } else if (totalReturn < 0) {
-                    returnEl.className = 'stat-value negative';
-                    returnPctEl.style.color = '#f87171';
-                    returnCard.className = 'stat-card gain-loss negative';
-                } else {
-                    returnEl.className = 'stat-value neutral';
-                    returnPctEl.style.color = '#fff';
-                    returnCard.className = 'stat-card gain-loss';
-                }
-            } else {
-                returnEl.textContent = '—';
-                returnPctEl.textContent = '—';
-                returnEl.className = 'stat-value neutral';
-                returnPctEl.style.color = '#fff';
-                returnCard.className = 'stat-card gain-loss';
-            }
-
-            // 3. 债券价格
-            const priceEl = document.getElementById('bondPriceDisplay');
-            if (midPrice !== null) {
-                priceEl.textContent = midPrice.toFixed(3);
-            } else {
-                priceEl.textContent = '—';
-            }
-
-            // 4. 到期收益率
-            const ytmEl = document.getElementById('yieldToMaturity');
-            if (ytm !== null) {
-                ytmEl.textContent = `${ytm.toFixed(3)}%`;
-            } else {
-                ytmEl.textContent = '—';
-            }
-
+            returnPctEl.textContent = Number.isFinite(totalReturnPercent)
+                ? `${totalReturnPercent > 0 ? '+' : ''}${totalReturnPercent.toFixed(2)}%` : '—';
+            returnPctEl.style.color = totalReturn > 0 ? '#4ade80' : totalReturn < 0 ? '#f87171' : '#fff';
+            document.getElementById('totalReturnCard').className = 'stat-card gain-loss' + (totalReturn < 0 ? ' negative' : '');
+            document.getElementById('bondPriceDisplay').textContent = midPrice === null ? '—' : midPrice.toFixed(3);
+            document.getElementById('yieldToMaturity').textContent = ytm === null ? '—' : `${ytm.toFixed(3)}%`;
+            return summary;
         }
 
         // Update holdings display for single fund - now handled by bond data table
@@ -1580,20 +1584,24 @@
 
         // Update price chart with bond data from AWS service
         async function updatePriceChart() {
+            const view = capturePortfolioView();
+            const chart = priceChart;
             try {
                 if (!priceChart) {
                     console.warn('Price chart not available');
                     return;
                 }
                 
-                if (!priceService) {
+                if (!view.service) {
                     console.warn('Price service not available, skipping chart update');
                     return;
                 }
                 
-                const bondHistory = await priceService.getBondPriceHistory(30);
+                const bondHistory = await view.service.getBondPriceHistory(30);
+                if (!isCurrentPortfolioView(view) || chart !== priceChart) return;
                 if (!bondHistory || bondHistory.length === 0) {
                     console.warn('No bond history data available from service');
+                    clearPriceChart();
                     return;
                 }
                 
@@ -1615,134 +1623,54 @@
                     console.log('Price chart updated successfully with', bondHistory.length, 'data points');
                 }
             } catch (error) {
+                if (isCurrentPortfolioView(view) && chart === priceChart) clearPriceChart();
                 console.error('Failed to update price chart:', error);
             }
         }
 
-        // Render the daily performance attribution panel
-        async function loadBondDataTable() {
+        // Render cumulative attribution from the same accounting result as the cards.
+        async function loadBondDataTable(asOf) {
+            const view = capturePortfolioView();
             const container = document.getElementById('bondDataTable');
-            container.innerHTML = `<div class="empty-state"><h3>正在计算收益归因...</h3></div>`;
-
-            try {
-                if (!priceService) throw new Error('Price service not available');
-
-                const bondHolding = portfolioManager?.portfolio?.holdings?.['BOND'];
-                if (!bondHolding) {
-                    container.innerHTML = '<div class="empty-state"><h3>暂无持仓</h3><p>有持仓后将显示您的收益归因。</p></div>';
-                    return;
-                }
-
-                // Need last two trading days to compute daily changes
-                const history = await priceService.getBondPriceHistory(14);
-                if (!history || history.length < 2) throw new Error('Insufficient history data');
-
-                const today   = history[history.length - 1];
-                const yesterday = history[history.length - 2];
-
-                // Nominal principal from portfolio (per-client)
-                const nominalPrincipal = bondHolding.nominalPrincipal;
-
-                // ── Three components ──
-                // 1. Coupon Accrual (票息收益): daily increment of accrued interest × face value
-                const couponAccrual = nominalPrincipal * (today.accruedInterest - yesterday.accruedInterest) / 100;
-
-                // 2. Price Movement (市值变动): daily clean price change × face value
-                const priceMovement = nominalPrincipal * (today.midPrice - yesterday.midPrice) / 100;
-
-                // 3. FX Impact (汇率影响): USD-denominated, always $0
-                const fxImpact = 0;
-
-                // 4. Today's P&L (当日收益)
-                const todayPL = couponAccrual + priceMovement + fxImpact;
-
-                // ── Helpers ──
-                function fmtAmt(val) {
-                    const r = Math.round(val);
-                    const sign = r > 0 ? '+' : '';
-                    return `${sign}$${r.toLocaleString()}`;
-                }
-                function amtColor(val) {
-                    if (val > 0.5)  return '#4ade80';
-                    if (val < -0.5) return '#f87171';
-                    return '#fff';
-                }
-
-                // ── Row builder ──
-                function row(zhLabel, enLabel, value, isBold = false) {
-                    const color = amtColor(value);
-                    const weight = isBold ? '700' : '600';
-                    const fontSize = isBold ? '1.55em' : '1.45em';
-                    return `
-                        <div style="display:flex; justify-content:space-between; align-items:center;
-                                    padding: 18px 10px;">
-                            <div style="text-align:left; line-height:1.4;">
-                                <div style="color:#fff; font-size:1em; font-weight:500;">${zhLabel}</div>
-                                <div style="color:rgba(168,216,255,0.55); font-size:0.75em; letter-spacing:0.4px; margin-top:3px;">${enLabel}</div>
-                            </div>
-                            <div style="color:${color}; font-size:${fontSize}; font-weight:${weight}; letter-spacing:-0.5px;">
-                                ${fmtAmt(value)}
-                            </div>
-                        </div>`;
-                }
-
-                function divider() {
-                    return `<div style="border-top:1px solid rgba(255,255,255,0.12); margin:0 10px;"></div>`;
-                }
-
-                const todayDate = new Date(today.timestamp).toLocaleDateString('zh-CN',
-                    { year:'numeric', month:'long', day:'numeric' });
-
-                container.innerHTML = `
-                    <div style="padding: 10px 15px;">
-
-                        <!-- Section title -->
-                        <div style="text-align:center; margin-bottom:28px;">
-                            <div style="color:#a8d8ff; font-size:1.8em; font-weight:600; line-height:1.2;">收益归因</div>
-                            <div style="color:rgba(168,216,255,0.55); font-size:0.82em; letter-spacing:0.6px; margin-top:5px;">
-                                Today's Performance
-                            </div>
-                            <div style="color:rgba(168,216,255,0.4); font-size:0.75em; margin-top:8px;">
-                                ${todayDate}
-                            </div>
-                        </div>
-
-                        <!-- Attribution rows -->
-                        <div style="background:rgba(0,0,0,0.25); border-radius:16px;
-                                    border:1px solid rgba(255,255,255,0.1); overflow:hidden;">
-
-                            ${row('票息收益',  'Coupon Accrual',  couponAccrual)}
-                            ${divider()}
-                            ${row('市值变动',  'Price Movement',  priceMovement)}
-                            ${divider()}
-                            ${row('汇率影响',  'FX Impact',       fxImpact)}
-
-                            <!-- Total row -->
-                            <div style="border-top:2px solid rgba(255,255,255,0.22); margin-top:4px;
-                                        background:rgba(0,0,0,0.2);">
-                                ${row('当日收益', "Today's P&L", todayPL, true)}
-                            </div>
-                        </div>
-
-                    </div>
-                `;
-
-                console.log('Performance attribution loaded:', {
-                    date: todayDate, couponAccrual, priceMovement, fxImpact, todayPL
-                });
-
-            } catch (error) {
-                console.error('Failed to load performance attribution:', error);
-                container.innerHTML = `
-                    <div class="empty-state">
-                        <h3>加载失败</h3>
-                        <p>${error.message}</p>
-                        <button class="add-stock-btn" onclick="loadBondDataTable()" style="margin-top:15px;">重试</button>
+            function render(summary = {}) {
+                function row(label, value, total = false) {
+                    const color = value > 0 ? '#4ade80' : value < 0 ? '#f87171' : '#fff';
+                    return `<div class="income-attribution-row"${total ? ' style="border-top:2px solid rgba(255,255,255,0.22);"' : ''}>
+                        <span>${label}</span><span class="income-attribution-value" style="color:${color};">${formatIncomeAmount(value, true)}</span>
                     </div>`;
+                }
+                const adjustmentRow = Number.isFinite(summary.costAdjustment) && Math.abs(summary.costAdjustment) >= 0.01
+                    ? row('成本调整', summary.costAdjustment) : '';
+                return `<div style="padding:10px 15px;">
+                    <h2 style="color:#a8d8ff; font-size:1.6em; text-align:center; margin-bottom:20px;">累计收益归因</h2>
+                    <div style="background:rgba(0,0,0,0.25); border-radius:16px; padding:0 10px; border:1px solid rgba(255,255,255,0.1);">
+                        ${row('累计利息', summary.cumulativeInterest)}
+                        ${row('价格浮动盈亏', summary.priceGainLoss)}
+                        ${adjustmentRow}
+                        ${row('累计收益', summary.totalGainLoss, true)}
+                    </div>
+                </div>`;
+            }
+            container.innerHTML = render();
+            try {
+                const bondHolding = view.portfolio?.holdings?.['BOND'];
+                if (!bondHolding) return;
+                let latest = null;
+                if (view.service) {
+                    try { latest = await view.service.getLatestBondPrice(); }
+                    catch (error) { console.warn('Latest quote unavailable for cumulative attribution'); }
+                }
+                if (!isCurrentPortfolioView(view)) return;
+                const summary = updatePortfolioSummary(latest, asOf);
+                container.innerHTML = render(summary);
+            } catch (error) {
+                if (!isCurrentPortfolioView(view)) return;
+                console.error('Failed to load cumulative performance attribution:', error?.name || 'Error');
+                container.innerHTML = render();
             }
         }
 
-        // Initialize app when page loads
+        // Start after the entire dashboard DOM, including the chat widget, exists.
         document.addEventListener('DOMContentLoaded', initializeApp);
     </script>
 

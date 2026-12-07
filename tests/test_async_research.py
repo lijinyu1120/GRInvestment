@@ -1,4 +1,6 @@
 import base64
+from contextlib import redirect_stdout
+import io
 import json
 import os
 import unittest
@@ -99,6 +101,35 @@ class AsyncResearchTests(unittest.TestCase):
         self.assertEqual(len(final_client.retrieve_calls), 1)
         self.assertEqual(final_client.create_calls, [])
 
+    def test_instrument_metadata_is_public_signed_and_kept_when_poll_completes(self):
+        metadata = research.public_bond_metadata({"isin": "XS3099012406"})
+        client = Client(creates=[response()])
+        started = research.start_research(MESSAGE, USER_SUB, MESSAGE, client=client, metadata=metadata)
+        request = json.loads(client.create_calls[0]["input"])
+        self.assertEqual(request["publicBond"], metadata)
+        self.assertEqual(request["officialDocuments"], research.public_bond_reference_urls(metadata))
+        self.assertIn("prospectus", client.create_calls[0]["instructions"])
+        self.assertIn("not guaranteed redemption", client.create_calls[0]["instructions"])
+        self.assertNotIn("XS3298830434", client.create_calls[0]["input"])
+        self.assertNotIn(USER_SUB, client.create_calls[0]["input"])
+        token = started["jobToken"]
+        encoded, signature = token.split(".")
+        job = json.loads(base64.urlsafe_b64decode(encoded + "=="))
+        self.assertEqual(job["meta"], metadata)
+        self.assertNotIn("officialDocuments", job)
+        self.assertNotIn("officialDocuments", job["meta"])
+        job["meta"]["isin"] = "XS3298830434"
+        modified = base64.urlsafe_b64encode(json.dumps(job).encode()).rstrip(b"=").decode() + "." + signature
+        blocked_client = Client()
+        with self.assertRaises(research.InvalidResearchJob):
+            self.poll(modified, blocked_client)
+        self.assertEqual(blocked_client.retrieve_calls, [])
+        final_client = Client(retrieves=[response(status="completed", searched=True, cited=True)])
+        result = self.poll(token, final_client)
+        self.assertEqual(result["bondMetadata"], metadata)
+        self.assertEqual(len(final_client.retrieve_calls), 1)
+        self.assertEqual(final_client.create_calls, [])
+
     def test_background_request_has_only_sanitized_public_data_and_short_network_timeout(self):
         original = f"{MESSAGE} Email private@example.com sub {USER_SUB} I own $300000; token=secret"
         client = Client(creates=[response()])
@@ -113,7 +144,7 @@ class AsyncResearchTests(unittest.TestCase):
         self.assertEqual(request["tools"], [{"type": "web_search", "search_context_size": "low"}])
         self.assertIn("first search site:97caijing.com", request["instructions"])
         self.assertIn("broader authoritative public sources", request["instructions"])
-        self.assertEqual(set(json.loads(request["input"])), {"question", "publicBond", "todayUTC"})
+        self.assertEqual(set(json.loads(request["input"])), {"question", "publicBond", "todayUTC", "officialDocuments"})
         for private in ("private@example.com", USER_SUB, "300000", "secret", "portfolio", "holdings"):
             self.assertNotIn(private, request["input"])
         self.assertLessEqual(len(pending["jobToken"]), 6144)
@@ -241,6 +272,101 @@ class AsyncResearchTests(unittest.TestCase):
         self.assertEqual(result["research"]["webSearch"]["status"], "ok")
         self.assertNotIn("jobToken", result)
 
+    def test_mixed_tool_calls_return_partial_for_start_and_poll_without_restarting(self):
+        first, unfinished = "https://97caijing.com/completed", "https://97caijing.com/unfinished"
+        text = "Completed public evidence. citea\nUnsupported public claim. citeb"
+        payload = response(status="completed")
+        payload["output"] = [
+            {"type": "web_search_call", "status": "completed", "action": {"type": "open_page", "url": first}},
+            {"type": "web_search_call", "status": "searching", "error": {"message": "PRIVATE_RAW_ERROR"},
+             "action": {"sources": [{"url": unfinished}]}},
+            {"type": "message", "content": [{"type": "output_text", "text": text, "annotations": [
+                {"type": "url_citation", "url": url + "?utm_source=openai", "start_index": text.index(marker),
+                 "end_index": text.index(marker) + len(marker)}
+                for marker, url in (("citea", first), ("citeb", unfinished))]}]},
+        ]
+        for poll in (False, True):
+            with self.subTest(poll=poll):
+                output = io.StringIO()
+                if poll:
+                    token = self.start(Client(creates=[response()]))["jobToken"]
+                    client = Client(retrieves=[payload])
+                    with redirect_stdout(output):
+                        result = self.poll(token, client)
+                    self.assertEqual(client.create_calls, [])
+                    self.assertEqual(len(client.retrieve_calls), 1)
+                else:
+                    client = Client(creates=[payload])
+                    with redirect_stdout(output):
+                        result = self.start(client)
+                    self.assertEqual(len(client.create_calls), 1)
+                self.assertFalse(result["pending"])
+                self.assertEqual(result["research"]["webSearch"]["status"], "partial")
+                self.assertEqual([s["url"] for s in result["research"]["sources"]], [first])
+                self.assertEqual(result["research"]["sources"][0]["excerpt"], "Completed public evidence.")
+                self.assertNotIn("Unsupported", json.dumps(result))
+                self.assertNotIn("PRIVATE_RAW_ERROR", json.dumps(result) + output.getvalue())
+
+    def test_only_unfinished_call_citations_remain_unavailable(self):
+        for with_completed in (False, True):
+            payload = response(status="completed", searched=True, cited=True)
+            payload["output"][0]["status"] = "searching"
+            payload["output"][0]["action"]["url"] = "https://97caijing.com/news/public"
+            if with_completed:
+                payload["output"].insert(0, {"type": "web_search_call", "status": "completed",
+                                              "action": {"url": "https://97caijing.com/other"}})
+            client = Client(creates=[payload])
+            result = self.start(client)
+            self.assertEqual(result["research"]["webSearch"]["status"], "unavailable")
+            self.assertEqual(result["research"]["sources"], [])
+            self.assertEqual(len(client.create_calls), 1)
+
+    def test_token_limited_response_keeps_completed_evidence_as_partial_without_new_search(self):
+        initial = Client(creates=[response()])
+        token = self.start(initial)["jobToken"]
+        payload = response(status="completed", searched=True, cited=True)
+        payload["output"][0]["action"]["sources"] = [{"url": "https://97caijing.com/news/public"}]
+        payload.update(status="incomplete", incomplete_details={"reason": "max_output_tokens"})
+        payload["output"][-1]["content"][0]["text"] += "\nPRIVATE_UNCITED_TRUNCATED_TAIL"
+        client, output = Client(retrieves=[payload]), io.StringIO()
+        with redirect_stdout(output):
+            result = self.poll(token, client)
+        self.assertFalse(result["pending"])
+        self.assertEqual(result["research"]["webSearch"]["status"], "partial")
+        self.assertEqual(len(result["research"]["sources"]), 1)
+        self.assertEqual(result["research"]["sources"][0]["excerpt"], "The issuer published a public notice.")
+        self.assertNotIn("PRIVATE_UNCITED", json.dumps(result) + output.getvalue())
+        self.assertIn('"phase": "resolve"', output.getvalue())
+        self.assertIn('"incompleteReason": "max_output_tokens"', output.getvalue())
+        self.assertEqual(initial.create_calls[0]["max_output_tokens"], 2000)
+        self.assertEqual(len(initial.create_calls), 1)
+        self.assertEqual(client.create_calls, [])
+        self.assertEqual(len(client.retrieve_calls), 1)
+
+    def test_token_limited_response_without_completed_attributed_citations_stays_unavailable(self):
+        for variant in ("annotation_only", "no_citation", "legacy_call", "content_filter", "error"):
+            with self.subTest(variant=variant):
+                payload = response(status="completed", searched=True, cited=True)
+                payload["output"][0]["action"]["sources"] = [{"url": "https://97caijing.com/news/public"}]
+                payload.update(status="incomplete", incomplete_details={"reason": "max_output_tokens"})
+                if variant == "annotation_only":
+                    payload["output"][0]["action"]["sources"] = []
+                elif variant == "no_citation":
+                    payload["output"][-1]["content"][0]["annotations"] = []
+                elif variant == "legacy_call":
+                    payload["output"][0]["status"] = None
+                elif variant == "content_filter":
+                    payload["incomplete_details"]["reason"] = "content_filter"
+                else:
+                    payload["error"] = {"message": "PRIVATE_RAW_ERROR"}
+                client, output = Client(creates=[payload]), io.StringIO()
+                with redirect_stdout(output):
+                    result = self.start(client)
+                self.assertEqual(result["research"]["webSearch"]["status"], "unavailable")
+                self.assertEqual(result["research"]["sources"], [])
+                self.assertEqual(len(client.create_calls), 1)
+                self.assertNotIn("PRIVATE_RAW_ERROR", json.dumps(result) + output.getvalue())
+
     def test_create_failure_is_terminal_but_low_poll_budget_preserves_existing_job(self):
         result = self.start(Client(creates=[TimeoutError("secret")]))
         self.assertFalse(result["pending"])
@@ -272,6 +398,60 @@ class AsyncResearchTests(unittest.TestCase):
         self.assertFalse(client.create_calls[0]["store"])
         self.assertNotIn("tools", client.create_calls[0])
         self.assertNotIn("background", client.create_calls[0])
+
+    def test_full_ticker_isin_and_coupon_survive_canonical_metadata_order_without_whitelisting_amounts(self):
+        metadata = research.public_bond_metadata({"isin": "XS3099012406"})
+        question = f"{metadata['symbol']} {metadata['isin']} latest news? I invested $11.88."
+        client = Client(creates=[response()])
+        started = research.start_research(question, USER_SUB, question, client=client, metadata=metadata)
+        job = research._decode_job(started["jobToken"], USER_SUB, question, SIGNING_KEY.encode())
+        self.assertIn(metadata["symbol"], job["q"])
+        self.assertIn(metadata["isin"], job["q"])
+        self.assertNotIn("invested $11.88", job["q"])
+        self.assertEqual(job["meta"]["couponRate"], "11.88")
+        done = research.poll_research(started["jobToken"], USER_SUB, question,
+                                     client=Client(retrieves=[response(status="completed", searched=True, cited=True)]))
+        self.assertEqual(done["research"]["webSearch"]["status"], "ok")
+
+    def test_terminal_incomplete_diagnostic_excludes_response_question_and_job_identifiers(self):
+        secret = "PRIVATE_ASYNC_SENTINEL"
+        token = self.start(Client(creates=[response()]))["jobToken"]
+        payload = response(status="incomplete")
+        payload.update(input=secret, incomplete_details={"reason": "max_output_tokens", "message": secret})
+        payload["output"] = [{"type": "web_search_call", "status": "completed", "action": {"query": secret}},
+                             {"type": "message", "content": [{"type": "output_text", "text": secret}]}]
+        client = Client(retrieves=[payload])
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = self.poll(token, client)
+        self.assertEqual(result["research"]["webSearch"]["status"], "unavailable")
+        self.assertNotIn(secret, output.getvalue())
+        self.assertNotIn(token, output.getvalue())
+        self.assertNotIn("resp_first", output.getvalue())
+        self.assertNotIn(USER_SUB, output.getvalue())
+        self.assertIn('"phase": "resolve"', output.getvalue())
+        self.assertIn('"incompleteReason": "max_output_tokens"', output.getvalue())
+        self.assertEqual(client.create_calls, [])
+
+    def test_failed_search_parser_and_transient_poll_are_diagnosed_without_changing_their_results(self):
+        token = self.start(Client(creates=[response()]))["jobToken"]
+        payload = response(status="completed")
+        payload["output"] = [{"type": "web_search_call", "status": "failed", "action": {"query": "PRIVATE_SENTINEL"}}]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = self.poll(token, Client(retrieves=[payload]))
+        self.assertEqual(result["research"]["webSearch"]["status"], "unavailable")
+        self.assertIn('"phase": "sources"', output.getvalue())
+        self.assertNotIn("PRIVATE_SENTINEL", output.getvalue())
+        output = io.StringIO()
+        client = Client(retrieves=[TimeoutError("PRIVATE_SENTINEL")])
+        with redirect_stdout(output):
+            pending = self.poll(token, client)
+        self.assertEqual(pending["jobToken"], token)
+        self.assertIn('"phase": "retrieve"', output.getvalue())
+        self.assertNotIn(token, output.getvalue())
+        self.assertNotIn("PRIVATE_SENTINEL", output.getvalue())
+        self.assertEqual(client.create_calls, [])
 
 
 if __name__ == "__main__":

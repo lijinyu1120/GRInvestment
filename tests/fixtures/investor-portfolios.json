@@ -1,0 +1,236 @@
+{
+  "description": "Public synthetic six-account test fixtures. UUIDs, emails and investment amounts are invented; no customer records.",
+  "portfolios": [
+    {
+      "sub": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "userId": "00000000-0000-4000-8000-000000000001",
+        "email": "investor1@example.invalid",
+        "createdAt": "2026-05-15T00:00:00Z",
+        "updatedAt": "2026-12-06T00:00:00Z",
+        "holdings": {
+          "BOND": {
+            "nominalPrincipal": 100000,
+            "actualTradeAmount": 100000,
+            "avgCost": 97.8,
+            "purchaseDate": "2026-05-15T00:00:00Z",
+            "incomeAccounting": {
+              "version": 1,
+              "distributionPolicy": "retain_until_exit",
+              "purchaseAccruedInterestPer100": 2.1633333333333336,
+              "openingInterestSource": "contractual_30_360",
+              "paymentsConfirmedThrough": "2026-12-06",
+              "confirmationSource": "operator_confirmed_schedule",
+              "couponPayments": [
+                {
+                  "id": "XS3298830434:2026-09-09",
+                  "scheduledDate": "2026-09-09",
+                  "receivedDate": "2026-09-09",
+                  "amountPer100": 5.9,
+                  "status": "received",
+                  "retained": true
+                }
+              ]
+            }
+          }
+        },
+        "watchlist": [],
+        "settings": {
+          "currency": "USD"
+        }
+      }
+    },
+    {
+      "sub": "00000000-0000-4000-8000-000000000002",
+      "data": {
+        "userId": "us-east-1:00000000-0000-4000-8000-000000000002",
+        "email": "investor2@example.invalid",
+        "createdAt": "2026-05-15T00:00:00Z",
+        "updatedAt": "2026-12-06T00:00:00Z",
+        "holdings": {
+          "BOND": {
+            "nominalPrincipal": 100000,
+            "actualTradeAmount": 100000,
+            "avgCost": 97.8,
+            "purchaseDate": "2026-05-15T00:00:00Z",
+            "incomeAccounting": {
+              "version": 1,
+              "distributionPolicy": "retain_until_exit",
+              "purchaseAccruedInterestPer100": 2.1633333333333336,
+              "openingInterestSource": "contractual_30_360",
+              "paymentsConfirmedThrough": "2026-12-06",
+              "confirmationSource": "operator_confirmed_schedule",
+              "couponPayments": [
+                {
+                  "id": "XS3298830434:2026-09-09",
+                  "scheduledDate": "2026-09-09",
+                  "receivedDate": "2026-09-09",
+                  "amountPer100": 5.9,
+                  "status": "received",
+                  "retained": true
+                }
+              ]
+            }
+          }
+        },
+        "watchlist": [],
+        "settings": {
+          "currency": "USD"
+        }
+      }
+    },
+    {
+      "sub": "00000000-0000-4000-8000-000000000003",
+      "data": {
+        "userId": "00000000-0000-4000-8000-000000000003",
+        "email": "investor3@example.invalid",
+        "createdAt": "2026-05-15T00:00:00Z",
+        "updatedAt": "2026-12-06T00:00:00Z",
+        "holdings": {
+          "BOND": {
+            "nominalPrincipal": 100000,
+            "actualTradeAmount": 100000,
+            "avgCost": 97.8,
+            "purchaseDate": "2026-05-15T00:00:00Z",
+            "incomeAccounting": {
+              "version": 1,
+              "distributionPolicy": "retain_until_exit",
+              "purchaseAccruedInterestPer100": 2.1633333333333336,
+              "openingInterestSource": "contractual_30_360",
+              "paymentsConfirmedThrough": "2026-12-06",
+              "confirmationSource": "operator_confirmed_schedule",
+              "couponPayments": [
+                {
+                  "id": "XS3298830434:2026-09-09",
+                  "scheduledDate": "2026-09-09",
+                  "receivedDate": "2026-09-09",
+                  "amountPer100": 5.9,
+                  "status": "received",
+                  "retained": true
+                }
+              ]
+            }
+          }
+        },
+        "watchlist": [],
+        "settings": {
+          "currency": "USD"
+        }
+      }
+    },
+    {
+      "sub": "00000000-0000-4000-8000-000000000004",
+      "data": {
+        "userId": "us-east-1:00000000-0000-4000-8000-000000000004",
+        "email": "investor4@example.invalid",
+        "createdAt": "2026-05-15T00:00:00Z",
+        "updatedAt": "2026-12-06T00:00:00Z",
+        "holdings": {
+          "BOND": {
+            "nominalPrincipal": 100000,
+            "actualTradeAmount": 100000,
+            "avgCost": 97.8,
+            "purchaseDate": "2026-05-15T00:00:00Z",
+            "incomeAccounting": {
+              "version": 1,
+              "distributionPolicy": "retain_until_exit",
+              "purchaseAccruedInterestPer100": 2.1633333333333336,
+              "openingInterestSource": "contractual_30_360",
+              "paymentsConfirmedThrough": "2026-12-06",
+              "confirmationSource": "operator_confirmed_schedule",
+              "couponPayments": [
+                {
+                  "id": "XS3298830434:2026-09-09",
+                  "scheduledDate": "2026-09-09",
+                  "receivedDate": "2026-09-09",
+                  "amountPer100": 5.9,
+                  "status": "received",
+                  "retained": true
+                }
+              ]
+            }
+          }
+        },
+        "watchlist": [],
+        "settings": {
+          "currency": "USD"
+        }
+      }
+    },
+    {
+      "sub": "00000000-0000-4000-8000-000000000005",
+      "data": {
+        "userId": "00000000-0000-4000-8000-000000000005",
+        "email": "investor5@example.invalid",
+        "createdAt": "2026-05-15T00:00:00Z",
+        "updatedAt": "2026-12-06T00:00:00Z",
+        "holdings": {
+          "BOND": {
+            "nominalPrincipal": 300000,
+            "actualTradeAmount": 300000,
+            "avgCost": 97.8,
+            "purchaseDate": "2026-05-15T00:00:00Z",
+            "incomeAccounting": {
+              "version": 1,
+              "distributionPolicy": "retain_until_exit",
+              "purchaseAccruedInterestPer100": 2.1633333333333336,
+              "openingInterestSource": "contractual_30_360",
+              "paymentsConfirmedThrough": "2026-12-06",
+              "confirmationSource": "operator_confirmed_schedule",
+              "couponPayments": [
+                {
+                  "id": "XS3298830434:2026-09-09",
+                  "scheduledDate": "2026-09-09",
+                  "receivedDate": "2026-09-09",
+                  "amountPer100": 5.9,
+                  "status": "received",
+                  "retained": true
+                }
+              ]
+            }
+          }
+        },
+        "watchlist": [],
+        "settings": {
+          "currency": "USD"
+        }
+      }
+    },
+    {
+      "sub": "00000000-0000-4000-8000-000000000006",
+      "data": {
+        "userId": "us-east-1:00000000-0000-4000-8000-000000000006",
+        "email": "investor6@example.invalid",
+        "createdAt": "2026-11-09T00:00:00Z",
+        "updatedAt": "2026-12-06T00:00:00Z",
+        "holdings": {
+          "BOND": {
+            "isin": "XS3099012406",
+            "symbol": "FUTLAN 11.88 06/26/28",
+            "issuer": "SEAZEN GROUP LTD",
+            "name": "FUTLAN 11.88 06/26/28 Corp",
+            "couponRate": 11.88,
+            "maturityDate": "2028-06-26",
+            "nominalPrincipal": 100000,
+            "actualTradeAmount": 100939,
+            "avgCost": 96.55,
+            "purchaseDate": "2026-11-09T00:00:00Z",
+            "incomeAccounting": {
+              "version": 1,
+              "distributionPolicy": "retain_until_exit",
+              "purchaseAccruedInterestPer100": 4.389,
+              "openingInterestSource": "contractual_30_360",
+              "paymentsConfirmedThrough": "2026-12-06",
+              "confirmationSource": "operator_confirmed_schedule",
+              "couponPayments": []
+            }
+          }
+        },
+        "watchlist": [],
+        "settings": {
+          "currency": "USD"
+        }
+      }
+    }
+  ]
+}

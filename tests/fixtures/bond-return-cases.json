@@ -1,0 +1,1110 @@
+{
+  "description": "Public synthetic USD 100,000 face-value fixtures. Expected amounts are hand-calculated from verified 30/360 coupon terms; no investor records.",
+  "cases": [
+    {
+      "name": "2028 holding-period return separates opening accrued interest exactly once",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": []
+        }
+      },
+      "currentPrice": 96,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "available",
+        "cumulativeInterest": 891,
+        "priceGainLoss": -550,
+        "costAdjustment": 0,
+        "retainedCouponCash": 0,
+        "currentValue": 101280,
+        "totalGainLoss": 341,
+        "totalGainLossPercent": 0.34,
+        "purchaseAccruedInterestPer100": 4.389,
+        "currentAccruedInterestPer100": 5.28
+      }
+    },
+    {
+      "name": "purchase-date income and total return start at zero when full cost is recorded",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": []
+        }
+      },
+      "currentPrice": 96.55,
+      "asOf": "2026-11-09",
+      "expected": {
+        "status": "available",
+        "cumulativeInterest": 0,
+        "priceGainLoss": 0,
+        "costAdjustment": 0,
+        "currentValue": 100939,
+        "totalGainLoss": 0
+      }
+    },
+    {
+      "name": "same bond and face value with a later investor start accrues only five days",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 101665,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-12-01",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 5.115,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": []
+        }
+      },
+      "currentPrice": 96,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "available",
+        "cumulativeInterest": 165,
+        "priceGainLoss": -550,
+        "costAdjustment": 0,
+        "currentValue": 101280,
+        "totalGainLoss": -385
+      }
+    },
+    {
+      "name": "missing market price retains known interest without inventing NAV",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": []
+        }
+      },
+      "currentPrice": null,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "available",
+        "cumulativeInterest": 891,
+        "retainedCouponCash": 0,
+        "priceGainLoss": null,
+        "currentValue": null,
+        "totalGainLoss": null,
+        "totalGainLossPercent": null
+      }
+    },
+    {
+      "name": "2029 day before coupon excludes a receipt in the future of the requested view",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-09-08",
+      "expected": {
+        "status": "available",
+        "retainedCouponCash": 0,
+        "cumulativeInterest": 3703.89,
+        "priceGainLoss": 0,
+        "costAdjustment": 0,
+        "currentValue": 103867.22,
+        "totalGainLoss": 3703.89
+      }
+    },
+    {
+      "name": "2029 coupon date transfers accrued interest into retained cash without a loss",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-09-09",
+      "expected": {
+        "status": "available",
+        "retainedCouponCash": 5900,
+        "currentAccruedInterestAmount": 0,
+        "cumulativeInterest": 3736.67,
+        "priceGainLoss": 0,
+        "costAdjustment": 0,
+        "currentValue": 103900,
+        "totalGainLoss": 3736.67
+      }
+    },
+    {
+      "name": "future scheduled payment is not received cash",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-12-26",
+              "scheduledDate": "2026-12-26",
+              "amountPer100": 5.94,
+              "status": "scheduled",
+              "retained": true
+            }
+          ]
+        }
+      },
+      "currentPrice": 96,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "available",
+        "retainedCouponCash": 0,
+        "cumulativeInterest": 891,
+        "totalGainLoss": 341
+      }
+    },
+    {
+      "name": "a future received-date beyond the confirmation cutoff is never credited",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-12-26",
+              "scheduledDate": "2026-12-26",
+              "amountPer100": 5.94,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-12-28"
+            }
+          ]
+        }
+      },
+      "currentPrice": 96,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "available",
+        "retainedCouponCash": 0,
+        "cumulativeInterest": 891,
+        "totalGainLoss": 341
+      }
+    },
+    {
+      "name": "due coupon with no receipt makes total return unavailable",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": []
+        }
+      },
+      "currentPrice": 96.55,
+      "asOf": "2026-12-26",
+      "expected": {
+        "status": "pending_coupon_confirmation",
+        "pendingCouponDates": [
+          "2026-12-26"
+        ],
+        "retainedCouponCash": 0,
+        "cumulativeInterest": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "a delayed coupon is not treated as cash before its received date",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-28",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-12-26",
+              "scheduledDate": "2026-12-26",
+              "amountPer100": 5.94,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-12-28"
+            }
+          ]
+        }
+      },
+      "currentPrice": 96.55,
+      "asOf": "2026-12-27",
+      "expected": {
+        "status": "pending_coupon_confirmation",
+        "pendingCouponDates": [
+          "2026-12-26"
+        ],
+        "retainedCouponCash": 0,
+        "cumulativeInterest": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "a delayed coupon is credited once on its actual received date",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-28",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-12-26",
+              "scheduledDate": "2026-12-26",
+              "amountPer100": 5.94,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-12-28"
+            }
+          ]
+        }
+      },
+      "currentPrice": 96.55,
+      "asOf": "2026-12-28",
+      "expected": {
+        "status": "available",
+        "retainedCouponCash": 5940,
+        "cumulativeInterest": 1617,
+        "priceGainLoss": 0,
+        "costAdjustment": 0,
+        "currentValue": 102556,
+        "totalGainLoss": 1617
+      }
+    },
+    {
+      "name": "maturity does not assume principal has been received or continue accruing",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": []
+        }
+      },
+      "currentPrice": 100,
+      "asOf": "2028-07-03",
+      "expected": {
+        "status": "redemption_confirmation_required",
+        "currentAccruedInterestAmount": 0,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "confirmed early redemption stops accrual and replaces bond market value on 2027-06-26",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2027-07-30",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-12-26",
+              "scheduledDate": "2026-12-26",
+              "amountPer100": 5.94,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-12-26"
+            }
+          ],
+          "redemption": {
+            "date": "2027-06-26",
+            "receivedDate": "2027-06-26",
+            "principalPer100": 102.97,
+            "interestPer100": 5.94,
+            "status": "received"
+          }
+        }
+      },
+      "currentPrice": 999,
+      "asOf": "2027-06-26",
+      "expected": {
+        "status": "available",
+        "currentAccruedInterestAmount": 0,
+        "retainedCouponCash": 5940,
+        "cumulativeInterest": 7491,
+        "priceGainLoss": 6420,
+        "costAdjustment": 0,
+        "currentValue": 114850,
+        "totalGainLoss": 13911,
+        "totalGainLossPercent": 13.78
+      }
+    },
+    {
+      "name": "confirmed early redemption stops accrual and replaces bond market value on 2027-07-30",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2027-07-30",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-12-26",
+              "scheduledDate": "2026-12-26",
+              "amountPer100": 5.94,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-12-26"
+            }
+          ],
+          "redemption": {
+            "date": "2027-06-26",
+            "receivedDate": "2027-06-26",
+            "principalPer100": 102.97,
+            "interestPer100": 5.94,
+            "status": "received"
+          }
+        }
+      },
+      "currentPrice": 999,
+      "asOf": "2027-07-30",
+      "expected": {
+        "status": "available",
+        "currentAccruedInterestAmount": 0,
+        "retainedCouponCash": 5940,
+        "cumulativeInterest": 7491,
+        "priceGainLoss": 6420,
+        "costAdjustment": 0,
+        "currentValue": 114850,
+        "totalGainLoss": 13911,
+        "totalGainLossPercent": 13.78
+      }
+    },
+    {
+      "name": "redemption awaiting settlement stops bond accrual without inventing redemption cash",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2027-07-01",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-12-26",
+              "scheduledDate": "2026-12-26",
+              "amountPer100": 5.94,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-12-26"
+            }
+          ],
+          "redemption": {
+            "date": "2027-06-26",
+            "receivedDate": "2027-07-01",
+            "principalPer100": 102.97,
+            "interestPer100": 5.94,
+            "status": "received"
+          }
+        }
+      },
+      "currentPrice": 102.97,
+      "asOf": "2027-06-27",
+      "expected": {
+        "status": "redemption_confirmation_required",
+        "currentAccruedInterestAmount": 0,
+        "retainedCouponCash": 5940,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "duplicate coupon entry is rejected",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            },
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "invalid",
+        "cumulativeInterest": null,
+        "retainedCouponCash": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "coupon receipt for another ISIN is rejected",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "invalid",
+        "cumulativeInterest": null,
+        "retainedCouponCash": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "receipt before its contractual coupon date is rejected",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-08"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "invalid",
+        "cumulativeInterest": null,
+        "retainedCouponCash": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "incorrect coupon amount is rejected",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 6,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "invalid",
+        "cumulativeInterest": null,
+        "retainedCouponCash": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "opening accrued interest must match the purchase date",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 0,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "invalid",
+        "cumulativeInterest": null,
+        "retainedCouponCash": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "unsupported instrument is rejected",
+      "holding": {
+        "isin": "XS0000000000",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "invalid",
+        "cumulativeInterest": null,
+        "retainedCouponCash": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "missing confirmation provenance is rejected",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "invalid",
+        "cumulativeInterest": null,
+        "retainedCouponCash": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "malformed timestamp is rejected",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15trailing-data",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "invalid",
+        "cumulativeInterest": null,
+        "retainedCouponCash": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "redemption interest cannot also be recorded as a separate final coupon",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2027-07-01",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-12-26",
+              "scheduledDate": "2026-12-26",
+              "amountPer100": 5.94,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-12-26"
+            },
+            {
+              "id": "XS3099012406:2027-06-26",
+              "scheduledDate": "2027-06-26",
+              "amountPer100": 5.94,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2027-06-26"
+            }
+          ],
+          "redemption": {
+            "date": "2027-06-26",
+            "receivedDate": "2027-06-26",
+            "principalPer100": 102.97,
+            "interestPer100": 5.94,
+            "status": "received"
+          }
+        }
+      },
+      "currentPrice": 100,
+      "asOf": "2027-07-01",
+      "expected": {
+        "status": "invalid",
+        "cumulativeInterest": null,
+        "retainedCouponCash": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "missing accounting never falls back to the old current-period interest formula",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z"
+      },
+      "currentPrice": 96,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "unconfigured",
+        "cumulativeInterest": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      }
+    },
+    {
+      "name": "future market quote cannot supply a historical price",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": []
+        }
+      },
+      "currentPrice": 96,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "available",
+        "cumulativeInterest": 891,
+        "priceGainLoss": null,
+        "currentValue": null,
+        "totalGainLoss": null
+      },
+      "marketTimestamp": "2026-12-07T01:00:00Z"
+    },
+    {
+      "name": "investment timestamps use their UTC calendar date",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-08T23:30:00-05:00",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": []
+        }
+      },
+      "currentPrice": 96,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "available",
+        "purchaseDate": "2026-11-09",
+        "cumulativeInterest": 891,
+        "totalGainLoss": 341
+      }
+    },
+    {
+      "name": "leap-day accrual uses contractual 30/360 rather than actual days",
+      "holding": {
+        "isin": "XS3298830434",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100163.33,
+        "avgCost": 98,
+        "purchaseDate": "2026-05-15T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 2.1633333333333336,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2028-02-29",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3298830434:2026-09-09",
+              "scheduledDate": "2026-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-09-09"
+            },
+            {
+              "id": "XS3298830434:2027-03-09",
+              "scheduledDate": "2027-03-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2027-03-09"
+            },
+            {
+              "id": "XS3298830434:2027-09-09",
+              "scheduledDate": "2027-09-09",
+              "amountPer100": 5.9,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2027-09-09"
+            }
+          ]
+        }
+      },
+      "currentPrice": 98,
+      "asOf": "2028-02-29",
+      "expected": {
+        "status": "available",
+        "retainedCouponCash": 17700,
+        "cumulativeInterest": 21108.89,
+        "priceGainLoss": 0,
+        "costAdjustment": 0,
+        "currentValue": 121272.22,
+        "totalGainLoss": 21108.89
+      }
+    },
+    {
+      "name": "actual contribution difference is deducted once without relabeling it as interest",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100989,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": []
+        }
+      },
+      "currentPrice": 96,
+      "asOf": "2026-12-06",
+      "expected": {
+        "status": "available",
+        "cumulativeInterest": 891,
+        "priceGainLoss": -550,
+        "costAdjustment": -50,
+        "retainedCouponCash": 0,
+        "currentValue": 101280,
+        "totalGainLoss": 291,
+        "totalGainLossPercent": 0.29,
+        "purchaseAccruedInterestPer100": 4.389,
+        "currentAccruedInterestPer100": 5.28
+      }
+    },
+    {
+      "name": "a received ledger entry after the confirmation cutoff remains pending even after its date",
+      "holding": {
+        "isin": "XS3099012406",
+        "nominalPrincipal": 100000,
+        "actualTradeAmount": 100939,
+        "avgCost": 96.55,
+        "purchaseDate": "2026-11-09T00:00:00Z",
+        "incomeAccounting": {
+          "version": 1,
+          "distributionPolicy": "retain_until_exit",
+          "purchaseAccruedInterestPer100": 4.389,
+          "openingInterestSource": "contractual_30_360",
+          "paymentsConfirmedThrough": "2026-12-06",
+          "confirmationSource": "operator_confirmed_schedule",
+          "couponPayments": [
+            {
+              "id": "XS3099012406:2026-12-26",
+              "scheduledDate": "2026-12-26",
+              "amountPer100": 5.94,
+              "status": "received",
+              "retained": true,
+              "receivedDate": "2026-12-28"
+            }
+          ]
+        }
+      },
+      "currentPrice": 96,
+      "asOf": "2026-12-28",
+      "expected": {
+        "status": "pending_coupon_confirmation",
+        "retainedCouponCash": 0,
+        "cumulativeInterest": null,
+        "currentValue": null,
+        "totalGainLoss": null,
+        "pendingCouponDates": [
+          "2026-12-26"
+        ]
+      }
+    }
+  ]
+}

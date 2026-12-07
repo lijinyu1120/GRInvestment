@@ -2,27 +2,89 @@
 // Handles fetching and managing bond/stock price data from S3
 
 class PriceDataService {
-    constructor(awsServices) {
+    constructor(awsServices, holding = null) {
         this.awsServices = awsServices;
         this.priceCache = new Map();
         this.cacheTTL = 5 * 60 * 1000; // 5 minutes cache
-        this.bondDataKey = 'bond_values_093027.json'; // Legacy storage key; actual bond is FTLNHD 11.8 03/09/29.
         this.lastUpdateTime = null;
         this.lastBondData = null; // Store latest bond data for fund details
+        this.instrumentVersion = 0;
+        this.setBondHolding(holding);
+    }
+
+    static resolveBondInstrument(holding = null) {
+        const instruments = {
+            XS3298830434: {
+                symbol: 'FTLNHD 11.8 03/09/29', isin: 'XS3298830434',
+                issuer: 'New Metro Global Limited', couponRate: 11.8, maturityDate: '2029-03-09',
+                priceKey: 'bond_values_093027.json', allowUntaggedHistory: true
+            },
+            XS3099012406: {
+                symbol: 'FUTLAN 11.88 06/26/28', isin: 'XS3099012406',
+                issuer: 'SEAZEN GROUP LTD', couponRate: 11.88, maturityDate: '2028-06-26',
+                priceKey: 'bond_values_062628.json', allowUntaggedHistory: false
+            }
+        };
+        const fields = ['symbol', 'name', 'isin', 'issuer', 'couponRate', 'maturityDate'];
+        const hasIdentity = holding && fields.some(field => Object.prototype.hasOwnProperty.call(holding, field));
+        if (!hasIdentity) return { ...instruments.XS3298830434 };
+        const isin = String(holding.isin || '').trim().toUpperCase();
+        const instrument = instruments[isin];
+        if (!instrument) throw new Error('Unsupported bond identity');
+        const normalize = value => String(value).trim().replace(/\s+/g, ' ').toUpperCase();
+        for (const field of ['symbol', 'issuer', 'maturityDate']) {
+            if (holding[field] !== undefined && normalize(holding[field]) !== normalize(instrument[field])) {
+                throw new Error('Conflicting bond identity');
+            }
+        }
+        if (holding.couponRate !== undefined && Number(holding.couponRate) !== instrument.couponRate) {
+            throw new Error('Conflicting bond coupon rate');
+        }
+        return { ...instrument };
+    }
+
+    setBondHolding(holding) {
+        // Clear old prices before resolving a new instrument, including on failure.
+        this.instrumentVersion++;
+        this.priceCache.clear();
+        this.lastBondData = null;
+        this.lastUpdateTime = null;
+        this.instrument = null;
+        this.bondDataKey = null;
+        this.instrument = PriceDataService.resolveBondInstrument(holding);
+        this.bondDataKey = this.instrument.priceKey;
+    }
+
+    static timestampMillis(value) {
+        if (typeof value !== 'string') return NaN;
+        let timestamp = value.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})/, '$1T$2');
+        // Existing ECS captures used UTC without an offset; normalize for Safari as well.
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(timestamp)) timestamp += 'Z';
+        return Date.parse(timestamp);
     }
 
     // Fetch bond data from S3
     async fetchBondData() {
         try {
-            const bondData = await this.awsServices.getObject(this.bondDataKey);
-            if (!bondData) {
+            const version = this.instrumentVersion;
+            const instrument = this.instrument;
+            if (!instrument) throw new Error('No supported bond selected');
+            const bondData = await this.awsServices.getObject(instrument.priceKey);
+            if (version !== this.instrumentVersion) throw new Error('Selected bond changed while loading prices');
+            if (!Array.isArray(bondData)) {
                 throw new Error('Bond data not found in S3');
+            }
+            if (bondData.some(item => !item || typeof item !== 'object'
+                || (Object.prototype.hasOwnProperty.call(item, 'isin')
+                    ? item.isin !== instrument.isin : !instrument.allowUntaggedHistory))) {
+                throw new Error('Bond price history does not match the selected instrument');
             }
             
             // Filter out incomplete records and sort by timestamp
             const validData = bondData
-                .filter(item => item.价格_中间价 && item.timestamp)
-                .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+                .filter(item => Number.isFinite(parseFloat(item.价格_中间价)) && parseFloat(item.价格_中间价) >= 0
+                    && Number.isFinite(PriceDataService.timestampMillis(item.timestamp)))
+                .sort((a, b) => PriceDataService.timestampMillis(b.timestamp) - PriceDataService.timestampMillis(a.timestamp));
                 
             return validData;
         } catch (error) {
@@ -33,15 +95,19 @@ class PriceDataService {
 
     // Get latest bond price data
     async getLatestBondPrice() {
+        const version = this.instrumentVersion;
         try {
             const bondData = await this.fetchBondData();
+            if (version !== this.instrumentVersion) return null;
             if (bondData.length === 0) {
                 return null;
             }
             
             const latest = bondData[0];
             const bondDetails = {
-                timestamp: latest.timestamp,
+                isin: this.instrument.isin,
+                symbol: this.instrument.symbol,
+                timestamp: new Date(PriceDataService.timestampMillis(latest.timestamp)).toISOString(),
                 buyPrice: parseFloat(latest.价格_买价),
                 midPrice: parseFloat(latest.价格_中间价),
                 sellPrice: parseFloat(latest.价格_卖价),
@@ -73,16 +139,18 @@ class PriceDataService {
 
     // Get bond price history
     async getBondPriceHistory(days = 30) {
+        const version = this.instrumentVersion;
         try {
             const bondData = await this.fetchBondData();
+            if (version !== this.instrumentVersion) return [];
             const cutoffDate = new Date();
             cutoffDate.setDate(cutoffDate.getDate() - days);
             
             return bondData
-                .filter(item => new Date(item.timestamp) >= cutoffDate)
+                .filter(item => PriceDataService.timestampMillis(item.timestamp) >= cutoffDate.getTime())
                 .map(item => ({
-                    timestamp: item.timestamp,
-                    date: new Date(item.timestamp).toISOString().split('T')[0],
+                    timestamp: new Date(PriceDataService.timestampMillis(item.timestamp)).toISOString(),
+                    date: new Date(PriceDataService.timestampMillis(item.timestamp)).toISOString().split('T')[0],
                     buyPrice: parseFloat(item.价格_买价),
                     midPrice: parseFloat(item.价格_中间价),
                     sellPrice: parseFloat(item.价格_卖价),
@@ -99,8 +167,10 @@ class PriceDataService {
 
     // Get complete bond data for dashboard table
     async getCompleteBondData() {
+        const version = this.instrumentVersion;
         try {
             const bondData = await this.fetchBondData();
+            if (version !== this.instrumentVersion) return null;
             if (bondData.length === 0) {
                 return null;
             }
@@ -156,6 +226,7 @@ class PriceDataService {
 
     // Get price for specific symbol (bond or stock)
     async getPrice(symbol) {
+        const version = this.instrumentVersion;
         // Check cache first
         const cached = this.priceCache.get(symbol);
         if (cached && Date.now() - cached.timestamp < this.cacheTTL) {
@@ -178,6 +249,7 @@ class PriceDataService {
                 priceData = await this.getStockPrice(symbol);
             }
 
+            if (version !== this.instrumentVersion) return null;
             // Cache the result
             if (priceData) {
                 this.priceCache.set(symbol, {
@@ -235,12 +307,23 @@ class PriceDataService {
             throw new Error('Portfolio manager not initialized');
         }
 
-        const holdings = Object.keys(portfolioManager.portfolio.holdings);
+        const portfolio = portfolioManager.portfolio;
+        const userId = portfolioManager.userId;
+        const ownerVersion = portfolioManager.initializationVersion;
+        const priceVersion = this.instrumentVersion;
+        const isCurrent = () => portfolioManager.portfolio === portfolio && portfolioManager.userId === userId
+            && portfolioManager.initializationVersion === ownerVersion && this.instrumentVersion === priceVersion;
+        if (portfolio.holdings.BOND
+            && PriceDataService.resolveBondInstrument(portfolio.holdings.BOND).isin !== this.instrument?.isin) {
+            throw new Error('The price service does not match the current holding');
+        }
+        const holdings = Object.keys(portfolio.holdings);
         const priceUpdates = {};
         
         for (const symbol of holdings) {
             try {
                 const priceData = await this.getPrice(symbol);
+                if (!isCurrent()) return {};
                 if (priceData && priceData.currentPrice) {
                     priceUpdates[symbol] = priceData.currentPrice;
                 }
@@ -250,7 +333,7 @@ class PriceDataService {
         }
 
         // Update portfolio with new prices
-        if (Object.keys(priceUpdates).length > 0) {
+        if (isCurrent() && Object.keys(priceUpdates).length > 0) {
             await portfolioManager.updateStockPrices(priceUpdates);
             this.lastUpdateTime = new Date();
         }
